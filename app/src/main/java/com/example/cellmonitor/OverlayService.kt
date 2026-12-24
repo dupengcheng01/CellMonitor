@@ -169,7 +169,7 @@ class OverlayService : Service() {
     // Some vendor telephony stacks report RSRP as a positive magnitude; normalize it to dBm.
     private fun rsrp(v: Int): String = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else (-kotlin.math.abs(v)).toString()
     private fun tenths(v: Int) = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else String.format(Locale.US, "%.1f", v / 10.0)
-    private fun prefs() = getSharedPreferences("display", MODE_PRIVATE)
+    private fun prefs() = getSharedPreferences("display", android.content.Context.MODE_PRIVATE)
 
     private fun updateRate() {
         val now = System.currentTimeMillis()
