@@ -315,46 +315,65 @@ class OverlayService : Service() {
         var maxWidthPx: Int = 1000
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val width = minOf(MeasureSpec.getSize(widthMeasureSpec), maxWidthPx)
-            var x=0; var y=0; var rowH=0
+            var x = 0
+            var y = 0
+            var rowHeight = 0
+            var rowTopGap = 0
             for (i in 0 until childCount) {
-                val child=getChildAt(i); measureChild(child, MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), heightMeasureSpec)
-                val lp=child.layoutParams as MarginLayoutParams
-                val cw=child.measuredWidth+lp.leftMargin+lp.rightMargin
-                val ch=child.measuredHeight+lp.topMargin+lp.bottomMargin
-                if (x>0 && x+cw>width) { x=0; y+=rowH; rowH=0 }
-                if (lp.topMargin>0 && x>0) { x=0; y+=rowH; rowH=0 }
-                x+=cw; rowH=maxOf(rowH,ch)
-            }
-            setMeasuredDimension(resolveSize(width, widthMeasureSpec), resolveSize(y+rowH, heightMeasureSpec))
-        }
-        override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
-            val width=r-l
-            val rightAligned = context.getSharedPreferences("display", MODE_PRIVATE).getString("text_align","left") == "right"
-            var y=0
-            var rowWidth=0
-            var rowHeight=0
-            val row=ArrayList<View>()
-            fun placeRow() {
-                var x=if(rightAligned) (width-rowWidth).coerceAtLeast(0) else 0
-                for(child in row) {
-                    val lp=child.layoutParams as MarginLayoutParams
-                    val left=x+lp.leftMargin
-                    val top=y+lp.topMargin
-                    child.layout(left,top,left+child.measuredWidth,top+child.measuredHeight)
-                    x+=child.measuredWidth+lp.leftMargin+lp.rightMargin
+                val child = getChildAt(i)
+                measureChild(child, MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), heightMeasureSpec)
+                val lp = child.layoutParams as MarginLayoutParams
+                val cw = child.measuredWidth + lp.leftMargin + lp.rightMargin
+                val ch = child.measuredHeight + lp.bottomMargin
+                if (x > 0 && (x + cw > width || lp.topMargin > 0)) {
+                    y += rowTopGap + rowHeight
+                    x = 0
+                    rowHeight = 0
+                    rowTopGap = 0
                 }
-                y+=rowHeight
-                row.clear(); rowWidth=0; rowHeight=0
+                if (x == 0) rowTopGap = maxOf(rowTopGap, lp.topMargin)
+                x += cw
+                rowHeight = maxOf(rowHeight, ch)
             }
-            for(i in 0 until childCount) {
-                val child=getChildAt(i)
-                val lp=child.layoutParams as MarginLayoutParams
-                val cw=child.measuredWidth+lp.leftMargin+lp.rightMargin
-                val ch=child.measuredHeight+lp.topMargin+lp.bottomMargin
-                if(row.isNotEmpty() && (rowWidth+cw>width || lp.topMargin>0)) placeRow()
-                row.add(child); rowWidth+=cw; rowHeight=maxOf(rowHeight,ch)
+            setMeasuredDimension(resolveSize(width, widthMeasureSpec), resolveSize(y + rowTopGap + rowHeight, heightMeasureSpec))
+        }
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val width = r - l
+            val rightAligned = context.getSharedPreferences("display", MODE_PRIVATE).getString("text_align", "left") == "right"
+            var y = 0
+            var rowWidth = 0
+            var rowHeight = 0
+            var rowTopGap = 0
+            val row = ArrayList<View>()
+            fun placeRow() {
+                var x = if (rightAligned) (width - rowWidth).coerceAtLeast(0) else 0
+                for (child in row) {
+                    val lp = child.layoutParams as MarginLayoutParams
+                    val left = x + lp.leftMargin
+                    // A forced line break adds spacing above the entire row, not just its first field.
+                    // This keeps the first field and all following fields on the same text baseline.
+                    val top = y + rowTopGap
+                    child.layout(left, top, left + child.measuredWidth, top + child.measuredHeight)
+                    x += child.measuredWidth + lp.leftMargin + lp.rightMargin
+                }
+                y += rowTopGap + rowHeight
+                row.clear()
+                rowWidth = 0
+                rowHeight = 0
+                rowTopGap = 0
             }
-            if(row.isNotEmpty()) placeRow()
+            for (i in 0 until childCount) {
+                val child = getChildAt(i)
+                val lp = child.layoutParams as MarginLayoutParams
+                val cw = child.measuredWidth + lp.leftMargin + lp.rightMargin
+                val ch = child.measuredHeight + lp.bottomMargin
+                if (row.isNotEmpty() && (rowWidth + cw > width || lp.topMargin > 0)) placeRow()
+                if (row.isEmpty()) rowTopGap = lp.topMargin
+                row.add(child)
+                rowWidth += cw
+                rowHeight = maxOf(rowHeight, ch)
+            }
+            if (row.isNotEmpty()) placeRow()
         }
         override fun generateDefaultLayoutParams() = MarginLayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         override fun generateLayoutParams(attrs: android.util.AttributeSet?) = MarginLayoutParams(context, attrs)
