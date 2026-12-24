@@ -89,9 +89,21 @@ class MainActivity : Activity() {
                 val label = fields.first { it.first == key }.second
                 val row = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
                 row.addView(CheckBox(this).apply { text=label; isChecked=prefs.getBoolean("show_" + key,key!="RSRQ" && key!="RATE"); setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("show_" + key,v).apply() } }, LinearLayout.LayoutParams(0,dp(48),1f))
-                row.addView(Button(this).apply { text="样式"; setOnClickListener { showFieldStyle(key,label) } })
-                row.addView(Button(this).apply { text="↑"; isEnabled=index>0; setOnClickListener { if(index>0) { java.util.Collections.swap(order,index,index-1); prefs.edit().putString("field_order",order.joinToString(",")).apply(); renderFieldRows() } } })
-                row.addView(Button(this).apply { text="↓"; isEnabled=index<order.lastIndex; setOnClickListener { if(index<order.lastIndex) { java.util.Collections.swap(order,index,index+1); prefs.edit().putString("field_order",order.joinToString(",")).apply(); renderFieldRows() } } })
+                row.addView(TextView(this).apply {
+                    text="样式"; textSize=12f; gravity=android.view.Gravity.CENTER
+                    setTextColor(0xFF263238.toInt()); background=android.graphics.drawable.GradientDrawable().apply { setColor(0xFFE5E9EF.toInt()); cornerRadius=dp(4).toFloat() }
+                    setPadding(dp(5),dp(5),dp(5),dp(5)); setOnClickListener { showFieldStyle(key,label) }
+                }, LinearLayout.LayoutParams(dp(42),dp(32)).apply { marginStart=dp(3) })
+                row.addView(TextView(this).apply {
+                    text="↑"; textSize=16f; gravity=android.view.Gravity.CENTER; setTextColor(0xFF263238.toInt())
+                    background=android.graphics.drawable.GradientDrawable().apply { setColor(0xFFE5E9EF.toInt()); cornerRadius=dp(4).toFloat() }
+                    isEnabled=index>0; alpha=if(isEnabled) 1f else 0.35f; setOnClickListener { if(index>0) { java.util.Collections.swap(order,index,index-1); prefs.edit().putString("field_order",order.joinToString(",")).apply(); renderFieldRows() } }
+                }, LinearLayout.LayoutParams(dp(32),dp(32)).apply { marginStart=dp(3) })
+                row.addView(TextView(this).apply {
+                    text="↓"; textSize=16f; gravity=android.view.Gravity.CENTER; setTextColor(0xFF263238.toInt())
+                    background=android.graphics.drawable.GradientDrawable().apply { setColor(0xFFE5E9EF.toInt()); cornerRadius=dp(4).toFloat() }
+                    isEnabled=index<order.lastIndex; alpha=if(isEnabled) 1f else 0.35f; setOnClickListener { if(index<order.lastIndex) { java.util.Collections.swap(order,index,index+1); prefs.edit().putString("field_order",order.joinToString(",")).apply(); renderFieldRows() } }
+                }, LinearLayout.LayoutParams(dp(32),dp(32)).apply { marginStart=dp(3) })
                 fieldRows.addView(row)
                 fieldRows.addView(CheckBox(this).apply { text="独立换行"; isChecked=prefs.getBoolean("break_" + key,false); setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("break_" + key,v).apply() } })
                 addSeek(fieldRows,label + " 字号","size_" + key,8,30,prefs.getInt("size_" + key,13)) { it.toString() + " sp" }
@@ -124,23 +136,82 @@ class MainActivity : Activity() {
 
     private fun showFieldStyle(key:String,label:String) {
         val colors=listOf("白色" to Color.WHITE,"红色" to Color.RED,"绿色" to Color.GREEN,"蓝色" to Color.BLUE,"黄色" to Color.YELLOW,"青色" to Color.CYAN,"橙色" to Color.rgb(255,165,0))
-        val fixed=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,colors.map { it.first }); setSelection(colors.indexOfFirst { it.second==prefs.getInt("color_" + key,Color.WHITE) }.coerceAtLeast(0)) }
-        val dynamic=CheckBox(this).apply { text="启用动态颜色"; isChecked=prefs.getBoolean("dynamic_" + key,false); isEnabled=key!="RSRP" }
-        fixed.isEnabled=key!="RSRP"
-        val highColor=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,colors.map { it.first }); setSelection(colors.indexOfFirst { it.second==prefs.getInt("dynamic_high_color_" + key,Color.GREEN) }.coerceAtLeast(2)) }
-        val midColor=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,colors.map { it.first }); setSelection(colors.indexOfFirst { it.second==prefs.getInt("dynamic_mid_color_" + key,Color.YELLOW) }.coerceAtLeast(4)) }
-        val lowColor=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,colors.map { it.first }); setSelection(colors.indexOfFirst { it.second==prefs.getInt("dynamic_low_color_" + key,Color.RED) }.coerceAtLeast(1)) }
-        val high=android.widget.EditText(this).apply { hint="高值阈值（≥）"; inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; setText(prefs.getFloat("threshold_high_" + key,20f).toString()) }
-        val low=android.widget.EditText(this).apply { hint="低值阈值（≥）"; inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; setText(prefs.getFloat("threshold_low_" + key,10f).toString()) }
+        val fixed=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,colors.map { it.first })
+            setSelection(colors.indexOfFirst { it.second==prefs.getInt("color_" + key,Color.WHITE) }.coerceAtLeast(0))
+        }
+        val mode= if(key=="RSRP") "fixed" else prefs.getString("color_mode_" + key,if(prefs.getBoolean("dynamic_" + key,false)) "range" else "fixed") ?: "fixed"
+        val choice=android.widget.RadioGroup(this).apply {
+            orientation=android.widget.RadioGroup.VERTICAL
+            addView(RadioButton(this@MainActivity).apply { text="固定颜色"; id=1 })
+            addView(RadioButton(this@MainActivity).apply { text="按范围动态颜色"; id=2 })
+            check(if(mode=="range") 2 else 1)
+            if(key=="RSRP") getChildAt(1).isEnabled=false
+        }
+        val body=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(4))
+            addView(TextView(this@MainActivity).apply { text="数值颜色模式"; textSize=14f })
+            addView(choice)
+            addView(TextView(this@MainActivity).apply { text="固定颜色"; textSize=13f })
+            addView(fixed)
+            addView(TextView(this@MainActivity).apply { text="范围颜色设置在下一步弹窗中；字段名称始终白色，描边统一使用外观中的描边颜色。" ; textSize=12f })
+            addView(TextView(this@MainActivity).apply { text="字段专属间隔"; textSize=13f })
+        }
         val before=android.widget.EditText(this).apply { hint="前间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("prefix_gap_" + key,0).toString()) }
         val after=android.widget.EditText(this).apply { hint="后间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("suffix_gap_" + key,4).toString()) }
-        val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(4)); addView(TextView(this@MainActivity).apply { text="固定颜色" }); addView(fixed); addView(dynamic); addView(TextView(this@MainActivity).apply { text="动态颜色分段：高值 ≥ 高阈值；中值 ≥ 低阈值且 < 高阈值；低值 < 低阈值。阈值自动分段，不重叠。" }); addView(high); addView(TextView(this@MainActivity).apply { text="高值颜色" }); addView(highColor); addView(low); addView(TextView(this@MainActivity).apply { text="中值颜色" }); addView(midColor); addView(TextView(this@MainActivity).apply { text="低值颜色" }); addView(lowColor); addView(TextView(this@MainActivity).apply { text="字段专属间隔" }); addView(before); addView(after) }
-        android.app.AlertDialog.Builder(this).setTitle(label + " 样式").setView(ScrollView(this).apply { addView(box) }).setNegativeButton("取消",null).setPositiveButton("保存") { _,_ ->
-            val h=high.text.toString().toFloatOrNull() ?: 20f
-            val l=low.text.toString().toFloatOrNull() ?: 10f
-            if(key!="RSRP" && h<=l) { Toast.makeText(this,"高值阈值必须大于低值阈值",Toast.LENGTH_LONG).show(); return@setPositiveButton }
-            prefs.edit().putInt("color_" + key,colors[fixed.selectedItemPosition].second).putBoolean("dynamic_" + key,key!="RSRP" && dynamic.isChecked).putFloat("threshold_high_" + key,h) .putFloat("threshold_low_" + key,l).putInt("dynamic_high_color_" + key,colors[highColor.selectedItemPosition].second).putInt("dynamic_mid_color_" + key,colors[midColor.selectedItemPosition].second).putInt("dynamic_low_color_" + key,colors[lowColor.selectedItemPosition].second).putInt("prefix_gap_" + key,(before.text.toString().toIntOrNull() ?: 0).coerceIn(0,40)).putInt("suffix_gap_" + key,(after.text.toString().toIntOrNull() ?: 4).coerceIn(0,40)).apply()
-        }.show()
+        body.addView(before); body.addView(after)
+        android.app.AlertDialog.Builder(this).setTitle(label + " 样式")
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton("取消",null)
+            .setPositiveButton("下一步") { _,_ ->
+                val selected=if(choice.checkedRadioButtonId==2 && key!="RSRP") "range" else "fixed"
+                prefs.edit().putString("color_mode_" + key,selected)
+                    .putBoolean("dynamic_" + key,selected=="range")
+                    .putInt("color_" + key,colors[fixed.selectedItemPosition].second)
+                    .putInt("prefix_gap_" + key,(before.text.toString().toIntOrNull()?:0).coerceIn(0,40))
+                    .putInt("suffix_gap_" + key,(after.text.toString().toIntOrNull()?:4).coerceIn(0,40)).apply()
+                if(selected=="range") showRangeStyle(key,label,colors)
+            }.show()
+    }
+
+    private fun showRangeStyle(key:String,label:String,colors:List<Pair<String,Int>>) {
+        fun number(name:String,default:Float)=android.widget.EditText(this).apply {
+            hint=name
+            inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(default.toString())
+        }
+        fun colorSpinner(pref:String,default:Int)=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,colors.map { it.first })
+            setSelection(colors.indexOfFirst { it.second==prefs.getInt(pref,default) }.coerceAtLeast(0))
+        }
+        val defaults=if(key=="SINR") listOf(-20f to 10f,10f to 40f) else listOf(-200f to 0f,0f to 1000f)
+        val low1=number("范围1下限",prefs.getFloat("range1_low_" + key,defaults[0].first))
+        val high1=number("范围1上限",prefs.getFloat("range1_high_" + key,defaults[0].second))
+        val low2=number("范围2下限",prefs.getFloat("range2_low_" + key,defaults[1].first))
+        val high2=number("范围2上限",prefs.getFloat("range2_high_" + key,defaults[1].second))
+        val c1=colorSpinner("range1_color_" + key,Color.GREEN)
+        val c2=colorSpinner("range2_color_" + key,Color.YELLOW)
+        val box=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(8),dp(18),dp(8))
+            addView(TextView(this@MainActivity).apply { text="范围1：下限 < " + label + " < 上限"; textSize=14f })
+            addView(low1); addView(high1); addView(TextView(this@MainActivity).apply { text="范围1颜色" }); addView(c1)
+            addView(TextView(this@MainActivity).apply { text="范围2：下限 < " + label + " < 上限"; textSize=14f })
+            addView(low2); addView(high2); addView(TextView(this@MainActivity).apply { text="范围2颜色" }); addView(c2)
+            addView(TextView(this@MainActivity).apply { text="两个范围不能交叉或重叠；不在范围内的数值使用固定颜色。" ; textSize=12f })
+        }
+        android.app.AlertDialog.Builder(this).setTitle(label + " 动态颜色范围").setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("取消",null).setPositiveButton("保存") { _,_ ->
+                val a=low1.text.toString().toFloatOrNull(); val b=high1.text.toString().toFloatOrNull()
+                val c=low2.text.toString().toFloatOrNull(); val d=high2.text.toString().toFloatOrNull()
+                if(a==null||b==null||c==null||d==null||a>=b||c>=d||b>c) {
+                    Toast.makeText(this,"范围设置无效：每组下限必须小于上限，且范围1上限不能大于范围2下限",Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                prefs.edit().putFloat("range1_low_" + key,a).putFloat("range1_high_" + key,b)
+                    .putFloat("range2_low_" + key,c).putFloat("range2_high_" + key,d)
+                    .putInt("range1_color_" + key,colors[c1.selectedItemPosition].second)
+                    .putInt("range2_color_" + key,colors[c2.selectedItemPosition].second).apply()
+            }.show()
     }
 
     private fun section(s:String)=TextView(this).apply {
