@@ -281,19 +281,17 @@ class MainActivity : Activity() {
     }
 
     private fun showFieldStyle(key:String,label:String) {
-        val mode=if(key=="RSRP") "fixed" else prefs.getString("color_mode_"+key,if(prefs.getBoolean("dynamic_"+key,false)) "range" else "fixed") ?: "fixed"
+        val mode=prefs.getString("color_mode_"+key,if(key=="RSRP" || prefs.getBoolean("dynamic_"+key,false)) "range" else "fixed") ?: "fixed"
         val choice=android.widget.RadioGroup(this).apply {
             orientation=android.widget.RadioGroup.VERTICAL
             addView(RadioButton(this@MainActivity).apply { text="固定颜色"; id=1 })
             addView(RadioButton(this@MainActivity).apply { text="按范围动态颜色"; id=2 })
             check(if(mode=="range") 2 else 1)
-            if(key=="RSRP") getChildAt(1).isEnabled=false
         }
         val fixedColor=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
             addView(TextView(this@MainActivity).apply { text="固定颜色"; textSize=13f; setTextColor(Color.DKGRAY) },LinearLayout.LayoutParams(0,dp(44),1f))
-            if(key!="RSRP") addView(colorButton(prefs.getInt("color_"+key,Color.WHITE)) { prefs.edit().putInt("color_"+key,it).apply() })
-            else addView(TextView(this@MainActivity).apply { text="系统固定"; textSize=12f })
+            addView(colorButton(prefs.getInt("color_"+key,Color.WHITE)) { prefs.edit().putInt("color_"+key,it).apply() })
         }
         val before=android.widget.EditText(this).apply { hint="前间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("prefix_gap_"+key,0).toString()) }
         val after=android.widget.EditText(this).apply { hint="后间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("suffix_gap_"+key,4).toString()) }
@@ -321,7 +319,7 @@ class MainActivity : Activity() {
         android.app.AlertDialog.Builder(this).setTitle(label+" 样式").setView(ScrollView(this).apply { addView(body) })
             .setNegativeButton("取消",null)
             .setNeutralButton("设置动态范围…") { _,_ ->
-                val selected=choice.checkedRadioButtonId==2 && key!="RSRP"
+                val selected=choice.checkedRadioButtonId==2
                 prefs.edit().putString("color_mode_"+key,if(selected) "range" else "fixed")
                     .putBoolean("dynamic_"+key,selected)
                     .putInt("prefix_gap_"+key,(before.text.toString().toIntOrNull()?:0).coerceIn(0,40))
@@ -340,12 +338,15 @@ class MainActivity : Activity() {
     }
 
     private fun showRangeStyle(key:String,label:String) {
-        val defaults = if (key == "SINR") listOf(-20f to 0f, 0f to 20f, 20f to 40f)
-            else listOf(-200f to -100f, -100f to -80f, -80f to 0f)
+        val defaults = when (key) {
+            "RSRP" -> listOf(-200f to -105f, -105f to -95f, -95f to -80f, -80f to 0f)
+            "SINR" -> listOf(-20f to 0f, 0f to 20f, 20f to 40f)
+            else -> listOf(-200f to -100f, -100f to -80f, -80f to 0f)
+        }
         val countKey = "range_count_" + key
         val legacyDefaults = if (key == "SINR") listOf(-20f to 10f, 10f to 40f)
-            else listOf(-200f to 0f, 0f to 1000f)
-        val initialCount = prefs.getInt(countKey, 3).coerceIn(1, 12)
+            else listOf(-200f to -105f, -105f to -95f)
+        val initialCount = prefs.getInt(countKey, if (key == "RSRP") 4 else 3).coerceIn(1, 12)
         data class RangeRow(val low: EditText, val high: EditText, var color: Int, val colorView: TextView)
         val rows = mutableListOf<RangeRow>()
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -372,9 +373,10 @@ class MainActivity : Activity() {
             val highDefault = prefs.getFloat("range_${index}_high_$key",
                 if (index == 0) prefs.getFloat("range1_high_$key", legacy.second) else if (index == 1) prefs.getFloat("range2_high_$key", legacy.second) else legacy.second)
             val defaultColor = when (index) {
-                0 -> prefs.getInt("range1_color_$key", Color.GREEN)
-                1 -> prefs.getInt("range2_color_$key", Color.YELLOW)
-                else -> Color.rgb(70, 160, 255)
+                0 -> if (key == "RSRP") Color.rgb(255, 80, 80) else prefs.getInt("range1_color_$key", Color.GREEN)
+                1 -> if (key == "RSRP") Color.rgb(255, 210, 60) else prefs.getInt("range2_color_$key", Color.YELLOW)
+                2 -> if (key == "RSRP") Color.rgb(70, 160, 255) else Color.rgb(70, 160, 255)
+                else -> if (key == "RSRP") Color.rgb(50, 220, 120) else Color.rgb(70, 160, 255)
             }
             val low = number(lowDefault)
             val high = number(highDefault)
