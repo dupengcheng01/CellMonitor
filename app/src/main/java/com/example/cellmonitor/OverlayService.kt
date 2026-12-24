@@ -5,12 +5,12 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.net.TrafficStats
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -19,50 +19,52 @@ import android.provider.Settings
 import android.telephony.CellInfo
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
-import android.telephony.CellSignalStrengthLte
-import android.telephony.CellSignalStrengthNr
 import android.telephony.TelephonyManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.util.concurrent.Executor
+import java.util.Locale
 
 class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var panel: LinearLayout
-    private lateinit var values: TextView
+    private lateinit var fields: FlowLayout
     private lateinit var status: TextView
     private lateinit var tm: TelephonyManager
     private val handler = Handler(Looper.getMainLooper())
     private var attached = false
     private var requestInFlight = false
     private var lastDataAt = 0L
-    private var callbackRegistered = false
-    private var telephonyCallback: android.telephony.TelephonyCallback? = null
+    private var lastRx = -1L
+    private var lastTx = -1L
+    private var lastRateAt = 0L
+    private var rxRate = -1.0
+    private var txRate = -1.0
+    private var currentRat = "N/A"
+    private var currentValues = linkedMapOf<String, String>()
+    private var currentRegistered = false
 
     private val poll = object : Runnable {
         override fun run() {
             try {
+                updateRate()
                 if (Settings.Global.getInt(contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1) {
-                    showUnavailable("飞行模式", "N/A", "N/A", "N/A", "N/A")
+                    currentRat = "N/A"; currentValues.clear()
+                    currentValues["RSRP"] = "N/A"; currentValues["SINR"] = "N/A"
+                    currentValues["PCI"] = "N/A"; currentValues["FREQ"] = "N/A"; currentValues["RSRQ"] = "N/A"
+                    render("飞行模式")
                 } else if (!hasReadPermissions()) {
-                    showUnavailable("缺少权限", "N/A", "N/A", "N/A", "N/A")
+                    render("缺少权限")
                 } else {
                     requestCells()
-                    if (lastDataAt == 0L || System.currentTimeMillis() - lastDataAt > 12000L) {
-                        status.text = "等待基带数据…"
-                    }
+                    if (lastDataAt == 0L || System.currentTimeMillis() - lastDataAt > 12000L) status.text = "等待基带数据…"
                 }
-            } catch (_: SecurityException) {
-                showUnavailable("权限不可用", "N/A", "N/A", "N/A", "N/A")
-            } catch (_: Exception) {
-                showUnavailable("暂不可用", "N/A", "N/A", "N/A", "N/A")
-            } finally {
-                handler.postDelayed(this, 1000L)
-            }
+            } catch (_: Exception) { status.text = "暂不可用" }
+            finally { handler.postDelayed(this, 1000L) }
         }
     }
 
@@ -72,51 +74,38 @@ class OverlayService : Service() {
         startForeground(77, buildNotification())
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         tm = getSystemService(TELEPHONY_SERVICE) as TelephonyManager
-        if (Settings.canDrawOverlays(this)) createOverlay() else stopSelf()
-        registerSignalCallback()
+        if (Settings.canDrawOverlays(this)) createOverlay() else { stopSelf(); return }
         handler.post(poll)
     }
 
-    private fun hasReadPermissions(): Boolean =
+    private fun hasReadPermissions() =
         checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
-        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun createOverlay() {
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(5), dp(3), dp(5), dp(3))
             background = GradientDrawable().apply {
-                setColor(0xE91A222C.toInt()); cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), 0x8836D399.toInt())
+                setColor(Color.argb(prefs().getInt("bg_alpha", 0), 20, 27, 36))
+                cornerRadius = dp(5).toFloat()
             }
         }
-        val header = TextView(this).apply { text = "CELL MONITOR  ·  LTE / NR"; textSize = 10f; setTextColor(0xFF9AA8B6.toInt()) }
-        values = TextView(this).apply { text = "RSRP  N/A     SINR  N/A\nPCI   N/A     FREQ  N/A"; textSize = 13f; setTextColor(Color.WHITE); setPadding(0, dp(5), 0, dp(3)); typeface = android.graphics.Typeface.MONOSPACE }
-        status = TextView(this).apply { text = "正在初始化…"; textSize = 10f; setTextColor(0xFF36D399.toInt()) }
-        panel.addView(header); panel.addView(values); panel.addView(status)
+        fields = FlowLayout(this)
+        status = TextView(this).apply {
+            text = "初始化"; textSize = 9f; setTextColor(Color.LTGRAY)
+            setPadding(0, dp(1), 0, 0)
+        }
+        panel.addView(fields)
+        panel.addView(status)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.END; x = dp(10); y = dp(110) }
         panel.setOnTouchListener(DragTouchListener(params))
         try { wm.addView(panel, params); attached = true } catch (_: Exception) { stopSelf() }
-    }
-
-    private fun registerSignalCallback() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                val cb = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.SignalStrengthsListener {
-                    override fun onSignalStrengthsChanged(signalStrength: android.telephony.SignalStrength) {
-                        // CellInfo below is the source for PCI and channel; callback keeps the service informed of signal changes.
-                    }
-                }
-                telephonyCallback = cb
-                tm.registerTelephonyCallback(mainExecutor, cb)
-                callbackRegistered = true
-            } catch (_: Exception) { callbackRegistered = false }
-        }
     }
 
     private fun requestCells() {
@@ -131,91 +120,201 @@ class OverlayService : Service() {
                     }
                     override fun onError(errorCode: Int, detail: Throwable?) {
                         requestInFlight = false
-                        if (lastDataAt == 0L) showUnavailable("基带暂不可读", "N/A", "N/A", "N/A", "N/A")
+                        if (lastDataAt == 0L) render("基带暂不可读")
                     }
                 })
-            } catch (_: SecurityException) { requestInFlight = false; showUnavailable("权限不足", "N/A", "N/A", "N/A", "N/A") }
-            catch (_: Exception) { requestInFlight = false }
+            } catch (_: Exception) { requestInFlight = false; render("读取失败") }
         } else {
-            try { consumeCells(tm.allCellInfo ?: emptyList()) } catch (_: Exception) { showUnavailable("暂不可用", "N/A", "N/A", "N/A", "N/A") }
+            try { consumeCells(tm.allCellInfo ?: emptyList()) } catch (_: Exception) { render("暂不可用") }
         }
     }
 
     private fun consumeCells(cells: List<CellInfo>) {
         try {
             val serving = cells.firstOrNull { it.isRegistered } ?: cells.firstOrNull()
-            if (serving == null) { showUnavailable("无服务 / 无小区", "N/A", "N/A", "N/A", "N/A"); return }
+            if (serving == null) { currentRat = "N/A"; currentValues.clear(); render("无服务 / 无小区"); return }
+            currentRegistered = serving.isRegistered
             when (serving) {
                 is CellInfoLte -> {
-                    val id = serving.cellIdentity
-                    val sig = serving.cellSignalStrength
-                    val rsrp = valid(sig.rsrp)
-                    val sinr = if (sig.rssnr == CellInfo.UNAVAILABLE || sig.rssnr == Int.MAX_VALUE) "N/A" else String.format(java.util.Locale.US, "%.1f", sig.rssnr / 10.0)
-                    showData("LTE", rsrp, sinr, valid(id.pci), valid(id.earfcn), serving.isRegistered)
+                    val id = serving.cellIdentity; val sig = serving.cellSignalStrength
+                    currentRat = "LTE"
+                    currentValues = linkedMapOf(
+                        "RSRP" to valid(sig.rsrp), "SINR" to tenths(sig.rssnr),
+                        "PCI" to valid(id.pci), "FREQ" to valid(id.earfcn),
+                        "RSRQ" to valid(sig.rsrq)
+                    )
                 }
                 is CellInfoNr -> {
                     val id = serving.cellIdentity as? android.telephony.CellIdentityNr
-                    val sig = serving.cellSignalStrength as? CellSignalStrengthNr
-                    if (id == null || sig == null) { showUnavailable("NR 数据不完整", "N/A", "N/A", "N/A", "N/A"); return }
-                    showData("NR 5G", valid(sig.ssRsrp), valid(sig.ssSinr), valid(id.pci), valid(id.nrarfcn), serving.isRegistered)
+                    val sig = serving.cellSignalStrength as? android.telephony.CellSignalStrengthNr
+                    if (id == null || sig == null) { render("NR 数据不完整"); return }
+                    currentRat = "NR"
+                    currentValues = linkedMapOf(
+                        "RSRP" to valid(sig.ssRsrp), "SINR" to valid(sig.ssSinr),
+                        "PCI" to valid(id.pci), "FREQ" to valid(id.nrarfcn),
+                        "RSRQ" to valid(sig.ssRsrq)
+                    )
                 }
-                else -> showUnavailable("非 LTE / NR 小区", "N/A", "N/A", "N/A", "N/A")
+                else -> { currentRat = "N/A"; currentValues.clear(); render("非 LTE / NR 小区"); return }
             }
-        } catch (_: SecurityException) { showUnavailable("权限不足", "N/A", "N/A", "N/A", "N/A") }
-        catch (_: Exception) { showUnavailable("读取异常", "N/A", "N/A", "N/A", "N/A") }
+            lastDataAt = System.currentTimeMillis()
+            render(if (currentRegistered) "已注册小区" else "邻区 / 未注册")
+        } catch (_: SecurityException) { render("权限不足") }
+        catch (_: Exception) { render("读取异常") }
     }
 
-    private fun valid(value: Int): String = if (value == CellInfo.UNAVAILABLE || value == Int.MAX_VALUE) "N/A" else value.toString()
+    private fun valid(v: Int) = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else v.toString()
+    private fun tenths(v: Int) = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else String.format(Locale.US, "%.1f", v / 10.0)
+    private fun prefs() = getSharedPreferences("display", MODE_PRIVATE)
 
-    private fun showData(rat: String, rsrp: String, sinr: String, pci: String, freq: String, registered: Boolean) {
-        lastDataAt = System.currentTimeMillis()
-        values.text = "RSRP  $rsrp dBm   SINR  $sinr dB\nPCI   $pci       FREQ  $freq"
-        status.text = "$rat  ·  ${if (registered) "已注册小区" else "邻区 / 未注册"}"
+    private fun updateRate() {
+        val now = System.currentTimeMillis()
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        if (lastRateAt > 0 && rx >= lastRx && tx >= lastTx && rx != TrafficStats.UNSUPPORTED.toLong() && tx != TrafficStats.UNSUPPORTED.toLong()) {
+            val seconds = (now - lastRateAt).coerceAtLeast(1L) / 1000.0
+            rxRate = (rx - lastRx) / seconds
+            txRate = (tx - lastTx) / seconds
+        } else { rxRate = -1.0; txRate = -1.0 }
+        lastRx = rx; lastTx = tx; lastRateAt = now
     }
 
-    private fun showUnavailable(reason: String, rsrp: String, sinr: String, pci: String, freq: String) {
-        values.text = "RSRP  $rsrp       SINR  $sinr\nPCI   $pci       FREQ  $freq"
+    private fun render(reason: String) {
+        if (!attached) return
+        val p = prefs()
+        val gap = p.getInt("gap", 4).coerceIn(0, 24)
+        val lineGap = p.getInt("line_gap", 2).coerceIn(0, 20)
+        val alpha = p.getInt("bg_alpha", 0).coerceIn(0, 255)
+        (panel.background as? GradientDrawable)?.setColor(Color.argb(alpha, 20, 27, 36))
+        fields.removeAllViews()
+        val entries = listOf(
+            "RAT" to currentRat,
+            "RSRP" to currentValues["RSRP"].orEmpty(),
+            "SINR" to currentValues["SINR"].orEmpty(),
+            "PCI" to currentValues["PCI"].orEmpty(),
+            "FREQ" to currentValues["FREQ"].orEmpty(),
+            "RSRQ" to currentValues["RSRQ"].orEmpty()
+        )
+        val rate = if (rxRate < 0 || txRate < 0) "N/A" else {
+            val up = txRate > rxRate
+            (if (up) "↑ " else "↓ ") + formatRate(if (up) txRate else rxRate, p.getString("rate_unit", "auto") ?: "auto")
+        }
+        val all = entries + listOf("RATE" to rate)
+        for ((key, raw) in all) {
+            if (!p.getBoolean("show_$key", key != "RSRQ" && key != "RATE")) continue
+            val value = when (key) {
+                "RAT" -> raw
+                "RSRP" -> if (raw.isBlank()) "N/A" else "$raw dBm"
+                "SINR" -> if (raw.isBlank()) "N/A" else "$raw dB"
+                "RSRQ" -> if (raw.isBlank()) "N/A" else "$raw dB"
+                "RATE" -> raw
+                else -> if (raw.isBlank()) "N/A" else raw
+            }
+            val label = when (key) { "RAT" -> ""; "FREQ" -> "频点"; "RATE" -> ""; else -> key }
+            val text = if (label.isEmpty()) value else "$label：$value"
+            val tv = TextView(this).apply {
+                this.text = text
+                textSize = p.getInt("size_$key", p.getInt("font_size", 13)).coerceIn(8, 30).toFloat()
+                setTextColor(fieldColor(key, raw, p))
+                typeface = android.graphics.Typeface.MONOSPACE
+                setPadding(0, 0, dp(gap), dp(lineGap))
+                setSingleLine(false)
+            }
+            val lp = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (p.getBoolean("break_$key", false)) lp.topMargin = dp(lineGap + 2)
+            fields.addView(tv, lp)
+        }
+        fields.maxWidthPx = dp(p.getInt("max_width", 340).coerceIn(120, 900))
         status.text = reason
+        status.visibility = if (p.getBoolean("show_status", false)) View.VISIBLE else View.GONE
+        panel.requestLayout()
+    }
+
+    private fun fieldColor(key: String, raw: String, p: android.content.SharedPreferences): Int {
+        if (!p.getBoolean("dynamic_$key", key == "RSRP")) return p.getInt("color_$key", Color.WHITE)
+        val v = raw.toDoubleOrNull() ?: return Color.LTGRAY
+        return when (key) {
+            "RSRP" -> when {
+                v >= p.getInt("rsrp_green", -80) -> Color.rgb(50, 220, 120)
+                v > p.getInt("rsrp_blue", -95) -> Color.rgb(70, 160, 255)
+                v > p.getInt("rsrp_yellow", -105) -> Color.rgb(255, 210, 60)
+                else -> Color.rgb(255, 80, 80)
+            }
+            "SINR" -> when { v >= 20 -> Color.rgb(50,220,120); v >= 10 -> Color.rgb(70,160,255); v >= 0 -> Color.YELLOW; else -> Color.RED }
+            else -> Color.WHITE
+        }
+    }
+
+    private fun formatRate(bytes: Double, unit: String): String {
+        val base = if (unit == "KBps" || unit == "MBps") 1024.0 else 1000.0
+        var v = bytes
+        val units = if (unit == "KBps" || unit == "MBps") listOf("B/s","KB/s","MB/s","GB/s") else listOf("bps","Kbps","Mbps","Gbps")
+        if (unit != "B/s" && unit != "KBps" && unit != "MBps") v *= 8.0
+        var i = 0
+        while (v >= base && i < 3) { v /= base; i++ }
+        return String.format(Locale.US, "%.1f %s", v, units[i])
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel("cellmonitor", "CellMonitor 信号监测", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
+        if (Build.VERSION.SDK_INT >= 26) getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel("cellmonitor", "CellMonitor 信号监测", NotificationManager.IMPORTANCE_LOW))
     }
 
     private fun buildNotification(): Notification {
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "cellmonitor") else @Suppress("DEPRECATION") Notification.Builder(this)
-        return builder.setContentTitle("CellMonitor 正在运行").setContentText("正在监测 LTE / NR 蜂窝信号").setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "cellmonitor") else @Suppress("DEPRECATION") Notification.Builder(this)
+        return b.setContentTitle("CellMonitor 正在运行").setContentText("正在监测 LTE / NR 蜂窝信号").setSmallIcon(android.R.drawable.stat_sys_data_bluetooth).setOngoing(true).build()
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if (Build.VERSION.SDK_INT >= 31 && callbackRegistered) {
-            try { telephonyCallback?.let { tm.unregisterTelephonyCallback(it) } } catch (_: Exception) {}
-        }
         if (attached) try { wm.removeView(panel) } catch (_: Exception) {}
         super.onDestroy()
     }
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     private inner class DragTouchListener(private val params: WindowManager.LayoutParams) : View.OnTouchListener {
         private var downX = 0f; private var downY = 0f; private var startX = 0; private var startY = 0
-        override fun onTouch(v: View, event: MotionEvent): Boolean {
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = params.x; startY = params.y; return true }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = startX - (event.rawX - downX).toInt()
-                    params.y = startY + (event.rawY - downY).toInt()
-                    try { wm.updateViewLayout(panel, params) } catch (_: Exception) {}
-                    return true
-                }
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { downX=e.rawX; downY=e.rawY; startX=params.x; startY=params.y; return true }
+                MotionEvent.ACTION_MOVE -> { params.x=startX-(e.rawX-downX).toInt(); params.y=startY+(e.rawY-downY).toInt(); try { wm.updateViewLayout(panel,params) } catch (_:Exception) {}; return true }
             }
             return true
         }
+    }
+
+    private class FlowLayout(context: android.content.Context) : ViewGroup(context) {
+        var maxWidthPx: Int = 1000
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val width = minOf(MeasureSpec.getSize(widthMeasureSpec), maxWidthPx)
+            var x=0; var y=0; var rowH=0
+            for (i in 0 until childCount) {
+                val child=getChildAt(i); measureChild(child, MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), heightMeasureSpec)
+                val lp=child.layoutParams as MarginLayoutParams
+                val cw=child.measuredWidth+lp.leftMargin+lp.rightMargin
+                val ch=child.measuredHeight+lp.topMargin+lp.bottomMargin
+                if (x>0 && x+cw>width) { x=0; y+=rowH; rowH=0 }
+                if (lp.topMargin>0 && x>0) { x=0; y+=rowH; rowH=0 }
+                x+=cw; rowH=maxOf(rowH,ch)
+            }
+            setMeasuredDimension(resolveSize(width, widthMeasureSpec), resolveSize(y+rowH, heightMeasureSpec))
+        }
+        override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
+            val width=r-l; var x=0; var y=0; var rowH=0
+            for (i in 0 until childCount) {
+                val child=getChildAt(i); val lp=child.layoutParams as MarginLayoutParams
+                val cw=child.measuredWidth+lp.leftMargin+lp.rightMargin; val ch=child.measuredHeight+lp.topMargin+lp.bottomMargin
+                if (x>0 && x+cw>width) { x=0; y+=rowH; rowH=0 }
+                if (lp.topMargin>0 && x>0) { x=0; y+=rowH; rowH=0 }
+                val cl=x+lp.leftMargin; val ct=y+lp.topMargin
+                child.layout(cl,ct,cl+child.measuredWidth,ct+child.measuredHeight)
+                x+=cw; rowH=maxOf(rowH,ch)
+            }
+        }
+        override fun generateDefaultLayoutParams() = MarginLayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+        override fun generateLayoutParams(attrs: android.util.AttributeSet?) = MarginLayoutParams(context, attrs)
+        override fun generateLayoutParams(p: LayoutParams?) = MarginLayoutParams(p)
+        override fun checkLayoutParams(p: LayoutParams?) = p is MarginLayoutParams
     }
 }
