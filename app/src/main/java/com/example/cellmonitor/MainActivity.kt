@@ -81,17 +81,9 @@ class MainActivity : Activity() {
             })
             root.addView(row)
             addSeek(root,"$label 字号","size_$key",8,30,prefs.getInt("size_$key",13)) { "$it sp" }
-            if(key=="RSRP") root.addView(CheckBox(this).apply {
-                text="RSRP 动态颜色"; isChecked=prefs.getBoolean("dynamic_RSRP",true)
-                setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("dynamic_RSRP",checked).apply() }
-            })
         }
-        root.addView(section("RSRP 动态颜色阈值"))
-        addSeek(root,"绿色起点（≥）","rsrp_green",-110,-70,-80) { "$it dBm" }
-        addSeek(root,"蓝色起点（>）","rsrp_blue",-120,-85,-95) { "$it dBm" }
-        addSeek(root,"黄色起点（>）","rsrp_yellow",-130,-95,-105) { "$it dBm" }
         root.addView(TextView(this).apply {
-            text="默认：≥ -80 绿色；(-95,-80) 蓝色；(-105,-95] 黄色；≤ -105 红色。"
+            text="RSRP 动态颜色固定：≥ -80 绿色；(-95,-80) 蓝色；(-105,-95] 黄色；≤ -105 红色。"
             textSize=12f; setTextColor(0xFF59636E.toInt()); setPadding(0,dp(4),0,dp(10))
         })
         root.addView(section("实时速率"))
