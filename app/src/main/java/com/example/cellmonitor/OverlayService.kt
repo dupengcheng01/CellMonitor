@@ -212,8 +212,8 @@ class OverlayService : Service() {
             if (!p.getBoolean("show_$key", key != "RSRQ" && key != "RATE")) continue
             val value = when (key) {
                 "RAT" -> raw
-                "RSRP" -> if (raw.isBlank()) "N/A" else "$raw dBm"
-                "SINR" -> if (raw.isBlank()) "N/A" else "$raw dB"
+                "RSRP" -> if (raw.isBlank()) "N/A" else raw
+                "SINR" -> if (raw.isBlank()) "N/A" else raw
                 "RSRQ" -> if (raw.isBlank()) "N/A" else "$raw dB"
                 "RATE" -> raw
                 else -> if (raw.isBlank()) "N/A" else raw
