@@ -223,7 +223,7 @@ class OverlayService : Service() {
             val valueStart = if (label.isEmpty()) 0 else label.length + 1
             val valueColor = fieldColor(key, raw, p)
             val styled = android.text.SpannableString(text).apply {
-                if (text.isNotEmpty()) setSpan(android.text.style.ForegroundColorSpan(valueColor), valueStart, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (text.isNotEmpty()) setSpan(ValueColorSpan(valueColor, p.getInt("outline_color", Color.BLACK)), valueStart, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val beforeGap = p.getInt("prefix_gap_$key", 0).coerceIn(0, 40)
             val afterGap = p.getInt("suffix_gap_$key", gap).coerceIn(0, 40)
@@ -359,6 +359,12 @@ class OverlayService : Service() {
     }
 }
 
+
+private class ValueColorSpan(private val valueColor:Int, private val outlineColor:Int) : android.text.style.ForegroundColorSpan(valueColor) {
+    override fun updateDrawState(ds: android.text.TextPaint) {
+        ds.color = if (ds.style == Paint.Style.STROKE) outlineColor else valueColor
+    }
+}
 
 private class OutlineTextView(context: android.content.Context) : TextView(context) {
     var outlineEnabled: Boolean = true
