@@ -243,7 +243,8 @@ class OverlayService : Service() {
             if (p.getBoolean("break_$key", false)) lp.topMargin = dp(lineGap + 2)
             fields.addView(tv, lp)
         }
-        fields.maxWidthPx = dp(p.getInt("max_width", 340).coerceIn(120, 900))
+        val screenWidthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt().coerceAtLeast(120)
+        fields.maxWidthPx = (dp(p.getInt("max_width", 340).coerceIn(120, screenWidthDp)) - dp(10)).coerceAtLeast(dp(110))
         status.text = reason
         status.visibility = if (p.getBoolean("show_status", false)) View.VISIBLE else View.GONE
         panel.requestLayout()
