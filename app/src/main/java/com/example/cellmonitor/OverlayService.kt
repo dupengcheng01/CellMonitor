@@ -322,16 +322,33 @@ class OverlayService : Service() {
             setMeasuredDimension(resolveSize(width, widthMeasureSpec), resolveSize(y+rowH, heightMeasureSpec))
         }
         override fun onLayout(changed:Boolean,l:Int,t:Int,r:Int,b:Int) {
-            val width=r-l; var x=0; var y=0; var rowH=0
-            for (i in 0 until childCount) {
-                val child=getChildAt(i); val lp=child.layoutParams as MarginLayoutParams
-                val cw=child.measuredWidth+lp.leftMargin+lp.rightMargin; val ch=child.measuredHeight+lp.topMargin+lp.bottomMargin
-                if (x>0 && x+cw>width) { x=0; y+=rowH; rowH=0 }
-                if (lp.topMargin>0 && x>0) { x=0; y+=rowH; rowH=0 }
-                val cl=x+lp.leftMargin; val ct=y+lp.topMargin
-                child.layout(cl,ct,cl+child.measuredWidth,ct+child.measuredHeight)
-                x+=cw; rowH=maxOf(rowH,ch)
+            val width=r-l
+            val rightAligned = context.getSharedPreferences("display", MODE_PRIVATE).getString("text_align","left") == "right"
+            var y=0
+            var rowWidth=0
+            var rowHeight=0
+            val row=ArrayList<View>()
+            fun placeRow() {
+                var x=if(rightAligned) (width-rowWidth).coerceAtLeast(0) else 0
+                for(child in row) {
+                    val lp=child.layoutParams as MarginLayoutParams
+                    val left=x+lp.leftMargin
+                    val top=y+lp.topMargin
+                    child.layout(left,top,left+child.measuredWidth,top+child.measuredHeight)
+                    x+=child.measuredWidth+lp.leftMargin+lp.rightMargin
+                }
+                y+=rowHeight
+                row.clear(); rowWidth=0; rowHeight=0
             }
+            for(i in 0 until childCount) {
+                val child=getChildAt(i)
+                val lp=child.layoutParams as MarginLayoutParams
+                val cw=child.measuredWidth+lp.leftMargin+lp.rightMargin
+                val ch=child.measuredHeight+lp.topMargin+lp.bottomMargin
+                if(row.isNotEmpty() && (rowWidth+cw>width || lp.topMargin>0)) placeRow()
+                row.add(child); rowWidth+=cw; rowHeight=maxOf(rowHeight,ch)
+            }
+            if(row.isNotEmpty()) placeRow()
         }
         override fun generateDefaultLayoutParams() = MarginLayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         override fun generateLayoutParams(attrs: android.util.AttributeSet?) = MarginLayoutParams(context, attrs)
