@@ -254,23 +254,21 @@ class OverlayService : Service() {
     }
 
     private fun fieldColor(key: String, raw: String, p: android.content.SharedPreferences): Int {
-        if (key != "RSRP" && !p.getBoolean("dynamic_$key", false)) return p.getInt("color_$key", Color.WHITE)
+        val defaultMode = if (key == "RSRP" || p.getBoolean("dynamic_$key", false)) "range" else "fixed"
+        if (p.getString("color_mode_$key", defaultMode) != "range") return p.getInt("color_$key", Color.WHITE)
         val v = raw.toDoubleOrNull() ?: return Color.LTGRAY
-        if (key == "RSRP") return when {
-            v >= -80 -> Color.rgb(50, 220, 120)
-            v > -95 -> Color.rgb(70, 160, 255)
-            v > -105 -> Color.rgb(255, 210, 60)
-            else -> Color.rgb(255, 80, 80)
+        val defaults = when (key) {
+            "RSRP" -> listOf(-200f to -105f, -105f to -95f, -95f to -80f, -80f to 0f)
+            "SINR" -> listOf(-20f to 10f, 10f to 40f)
+            else -> listOf(-200f to 0f, 0f to 1000f)
         }
-        if (p.getString("color_mode_$key", if (p.getBoolean("dynamic_$key",false)) "range" else "fixed") != "range") return p.getInt("color_$key", Color.WHITE)
-        val defaults = if (key == "SINR") listOf(-20f to 10f, 10f to 40f) else listOf(-200f to 0f, 0f to 1000f)
-        val count = p.getInt("range_count_$key", 2).coerceIn(1, 12)
+        val count = p.getInt("range_count_$key", if (key == "RSRP") 4 else 2).coerceIn(1, 12)
         for (index in 0 until count) {
             val fallback = defaults.getOrElse(index) { Float.MIN_VALUE to Float.MAX_VALUE }
             val low = p.getFloat("range_${index}_low_$key", if (index == 0) p.getFloat("range1_low_$key", fallback.first) else if (index == 1) p.getFloat("range2_low_$key", fallback.first) else fallback.first)
             val high = p.getFloat("range_${index}_high_$key", if (index == 0) p.getFloat("range1_high_$key", fallback.second) else if (index == 1) p.getFloat("range2_high_$key", fallback.second) else fallback.second)
-            if (v > low && v < high) {
-                val fallbackColor = if (index == 0) Color.GREEN else if (index == 1) Color.YELLOW else Color.WHITE
+            if (v >= low && v < high) {
+                val fallbackColor = if (key == "RSRP") when (index) { 0 -> Color.rgb(255, 80, 80); 1 -> Color.rgb(255, 210, 60); 2 -> Color.rgb(70, 160, 255); else -> Color.rgb(50, 220, 120) } else if (index == 0) Color.GREEN else if (index == 1) Color.YELLOW else Color.WHITE
                 return p.getInt("range_${index}_color_$key", if (index == 0) p.getInt("range1_color_$key", fallbackColor) else if (index == 1) p.getInt("range2_color_$key", fallbackColor) else fallbackColor)
             }
         }
