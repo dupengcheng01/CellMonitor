@@ -212,8 +212,10 @@ class OverlayService : Service() {
             if (!p.getBoolean("show_$key", key != "RSRQ" && key != "RATE")) continue
             val value = when (key) {
                 "RAT" -> raw
-                "RSRP" -> if (raw.isBlank()) "N/A" else raw
-                "SINR" -> if (raw.isBlank()) "N/A" else raw
+                // Reserve a stable monospaced value slot: RSRP allows a sign plus 3 digits;
+                // SINR reserves 2 character positions. Longer/decimal values remain untruncated.
+                "RSRP" -> (if (raw.isBlank()) "N/A" else raw).padStart(4)
+                "SINR" -> (if (raw.isBlank()) "N/A" else raw).padStart(2)
                 "RSRQ" -> if (raw.isBlank()) "N/A" else "$raw dB"
                 "RATE" -> raw
                 else -> if (raw.isBlank()) "N/A" else raw
