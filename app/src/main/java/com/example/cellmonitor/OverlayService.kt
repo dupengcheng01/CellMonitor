@@ -238,6 +238,7 @@ class OverlayService : Service() {
     }
 
     private fun fieldColor(key: String, raw: String, p: android.content.SharedPreferences): Int {
+        if (key != "RSRP" && !p.getBoolean("dynamic_$key", false)) return p.getInt("color_$key", Color.WHITE)
         val v = raw.toDoubleOrNull() ?: return Color.LTGRAY
         return when (key) {
             // Fixed RSRP palette and thresholds; intentionally not user-configurable.
