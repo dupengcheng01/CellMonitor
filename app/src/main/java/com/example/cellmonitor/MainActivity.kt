@@ -43,6 +43,16 @@ class MainActivity : Activity() {
         addSeek(root,"行间距","line_gap",0,20,2) { "$it dp" }
         addSeek(root,"全局字号","font_size",8,30,13) { "$it sp" }
         addSeek(root,"悬浮窗最大宽度","max_width",120,900,340) { "$it dp" }
+        root.addView(TextView(this).apply { text="悬浮窗文本整体对齐"; textSize=14f; setTextColor(Color.DKGRAY) })
+        val alignChoices=listOf("左对齐","右对齐")
+        root.addView(Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,alignChoices)
+            setSelection(if(prefs.getString("text_align","left")=="right") 1 else 0)
+            onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent:AdapterView<*>?) {}
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prefs.edit().putString("text_align",if(position==1) "right" else "left").apply() }
+            }
+        })
         root.addView(section("字体描边"))
         root.addView(CheckBox(this).apply {
             text="启用字体描边"
@@ -68,24 +78,27 @@ class MainActivity : Activity() {
             }
         })
         root.addView(section("显示字段"))
-        fields.forEach { (key,label) ->
-            val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
-            row.addView(CheckBox(this).apply {
-                text=label
-                isChecked=prefs.getBoolean("show_$key",key!="RSRQ" && key!="RATE")
-                setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("show_$key",checked).apply() }
-            },LinearLayout.LayoutParams(0,dp(48),1f))
-            row.addView(CheckBox(this).apply {
-                text="独立换行"; isChecked=prefs.getBoolean("break_$key",false)
-                setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("break_$key",checked).apply() }
-            })
-            root.addView(row)
-            addSeek(root,"$label 字号","size_$key",8,30,prefs.getInt("size_$key",13)) { "$it sp" }
+        val order = fields.map { it.first }.toMutableList()
+        val savedOrder = prefs.getString("field_order", null)?.split(",").orEmpty()
+        if (savedOrder.isNotEmpty()) { order.clear(); order.addAll(savedOrder.filter { k -> fields.any { it.first == k } }); fields.map { it.first }.filterNot { order.contains(it) }.forEach { order.add(it) } }
+        val fieldRows = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        root.addView(fieldRows)
+        fun renderFieldRows() {
+            fieldRows.removeAllViews()
+            order.forEachIndexed { index, key ->
+                val label = fields.first { it.first == key }.second
+                val row = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
+                row.addView(CheckBox(this).apply { text=label; isChecked=prefs.getBoolean("show_" + key,key!="RSRQ" && key!="RATE"); setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("show_" + key,v).apply() } }, LinearLayout.LayoutParams(0,dp(48),1f))
+                row.addView(Button(this).apply { text="样式"; setOnClickListener { showFieldStyle(key,label) } })
+                row.addView(Button(this).apply { text="↑"; isEnabled=index>0; setOnClickListener { if(index>0) { java.util.Collections.swap(order,index,index-1); prefs.edit().putString("field_order",order.joinToString(",")).apply(); renderFieldRows() } } })
+                row.addView(Button(this).apply { text="↓"; isEnabled=index<order.lastIndex; setOnClickListener { if(index<order.lastIndex) { java.util.Collections.swap(order,index,index+1); prefs.edit().putString("field_order",order.joinToString(",")).apply(); renderFieldRows() } } })
+                fieldRows.addView(row)
+                fieldRows.addView(CheckBox(this).apply { text="独立换行"; isChecked=prefs.getBoolean("break_" + key,false); setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("break_" + key,v).apply() } })
+                addSeek(fieldRows,label + " 字号","size_" + key,8,30,prefs.getInt("size_" + key,13)) { it.toString() + " sp" }
+            }
         }
-        root.addView(TextView(this).apply {
-            text="RSRP 动态颜色固定：≥ -80 绿色；(-95,-80) 蓝色；(-105,-95] 黄色；≤ -105 红色。"
-            textSize=12f; setTextColor(0xFF59636E.toInt()); setPadding(0,dp(4),0,dp(10))
-        })
+        renderFieldRows()
+        root.addView(TextView(this).apply { text="RSRP 动态颜色固定：≥ -80 绿色；(-95,-80) 蓝色；(-105,-95] 黄色；≤ -105 红色。RSRP 颜色不可修改。"; textSize=12f; setTextColor(0xFF59636E.toInt()) })
         root.addView(section("实时速率"))
         root.addView(TextView(this).apply {
             text="根据设备总 RX/TX 字节差计算，自动显示流量较大的方向（↑ 上行 / ↓ 下行）。Android TrafficStats 可能包含 Wi-Fi 流量，并非严格蜂窝专用统计。"
@@ -106,6 +119,24 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("show_status",checked).apply() }
         })
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+
+    private fun showFieldStyle(key:String,label:String) {
+        val colors=listOf("白色" to Color.WHITE,"红色" to Color.RED,"绿色" to Color.GREEN,"蓝色" to Color.BLUE,"黄色" to Color.YELLOW,"青色" to Color.CYAN,"橙色" to Color.rgb(255,165,0))
+        val fixed=Spinner(this).apply { adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,colors.map { it.first }); setSelection(colors.indexOfFirst { it.second==prefs.getInt("color_" + key,Color.WHITE) }.coerceAtLeast(0)) }
+        val dynamic=CheckBox(this).apply { text="启用动态颜色"; isChecked=prefs.getBoolean("dynamic_" + key,false); isEnabled=key!="RSRP" }
+        val high=android.widget.EditText(this).apply { hint="高值阈值（≥）"; inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; setText(prefs.getFloat("threshold_high_" + key,20f).toString()) }
+        val low=android.widget.EditText(this).apply { hint="低值阈值（≥）"; inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; setText(prefs.getFloat("threshold_low_" + key,10f).toString()) }
+        val before=android.widget.EditText(this).apply { hint="前间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("prefix_gap_" + key,0).toString()) }
+        val after=android.widget.EditText(this).apply { hint="后间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("suffix_gap_" + key,4).toString()) }
+        val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(20),dp(8),dp(20),dp(4)); addView(TextView(this@MainActivity).apply { text="固定颜色" }); addView(fixed); addView(dynamic); addView(TextView(this@MainActivity).apply { text="动态颜色分段：高值 ≥ 高阈值；中值 ≥ 低阈值且 < 高阈值；低值 < 低阈值。阈值自动分段，不重叠。" }); addView(high); addView(low); addView(TextView(this@MainActivity).apply { text="字段专属间隔" }); addView(before); addView(after) }
+        android.app.AlertDialog.Builder(this).setTitle(label + " 样式").setView(ScrollView(this).apply { addView(box) }).setNegativeButton("取消",null).setPositiveButton("保存") { _,_ ->
+            val h=high.text.toString().toFloatOrNull() ?: 20f
+            val l=low.text.toString().toFloatOrNull() ?: 10f
+            if(key!="RSRP" && h<=l) { Toast.makeText(this,"高值阈值必须大于低值阈值",Toast.LENGTH_LONG).show(); return@setPositiveButton }
+            prefs.edit().putInt("color_" + key,colors[fixed.selectedItemPosition].second).putBoolean("dynamic_" + key,key!="RSRP" && dynamic.isChecked).putFloat("threshold_high_" + key,h).putFloat("threshold_low_" + key,l).putInt("prefix_gap_" + key,(before.text.toString().toIntOrNull() ?: 0).coerceIn(0,40)).putInt("suffix_gap_" + key,(after.text.toString().toIntOrNull() ?: 4).coerceIn(0,40)).apply()
+        }.show()
     }
 
     private fun section(s:String)=TextView(this).apply {
