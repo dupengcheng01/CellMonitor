@@ -43,6 +43,30 @@ class MainActivity : Activity() {
         addSeek(root,"行间距","line_gap",0,20,2) { "$it dp" }
         addSeek(root,"全局字号","font_size",8,30,13) { "$it sp" }
         addSeek(root,"悬浮窗最大宽度","max_width",120,900,340) { "$it dp" }
+        root.addView(section("字体描边"))
+        root.addView(CheckBox(this).apply {
+            text="启用字体描边"
+            isChecked=prefs.getBoolean("outline_enabled",true)
+            setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("outline_enabled",checked).apply() }
+        })
+        addSeek(root,"描边粗细","outline_width",0,6,1) { "$it dp" }
+        val outlineColors = listOf(
+            "黑色" to Color.BLACK, "白色" to Color.WHITE, "红色" to Color.RED,
+            "黄色" to Color.YELLOW, "青色" to Color.CYAN, "蓝色" to Color.BLUE,
+            "绿色" to Color.GREEN, "洋红" to Color.MAGENTA
+        )
+        root.addView(TextView(this).apply { text="描边颜色"; textSize=14f; setTextColor(Color.DKGRAY) })
+        root.addView(Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,outlineColors.map { it.first })
+            val selected=prefs.getInt("outline_color",Color.BLACK)
+            setSelection(outlineColors.indexOfFirst { it.second==selected }.coerceAtLeast(0))
+            onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent:AdapterView<*>?) {}
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) {
+                    prefs.edit().putInt("outline_color",outlineColors[position].second).apply()
+                }
+            }
+        })
         root.addView(section("显示字段"))
         fields.forEach { (key,label) ->
             val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
