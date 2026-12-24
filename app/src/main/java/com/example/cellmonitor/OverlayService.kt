@@ -204,7 +204,11 @@ class OverlayService : Service() {
             (if (up) "↑ " else "↓ ") + formatRate(if (up) txRate else rxRate, p.getString("rate_unit", "auto") ?: "auto")
         }
         val all = entries + listOf("RATE" to rate)
-        for ((key, raw) in all) {
+        val defaultOrder = all.map { it.first }
+        val savedOrder = p.getString("field_order", null)?.split(",").orEmpty()
+        val ordered = (savedOrder.filter { defaultOrder.contains(it) } + defaultOrder.filterNot { savedOrder.contains(it) })
+            .mapNotNull { key -> all.firstOrNull { it.first == key } }
+        for ((key, raw) in ordered) {
             if (!p.getBoolean("show_$key", key != "RSRQ" && key != "RATE")) continue
             val value = when (key) {
                 "RAT" -> raw
@@ -216,15 +220,23 @@ class OverlayService : Service() {
             }
             val label = when (key) { "RAT" -> ""; "FREQ" -> "频点"; "RATE" -> ""; else -> key }
             val text = if (label.isEmpty()) value else "$label：$value"
+            val valueStart = if (label.isEmpty()) 0 else label.length + 1
+            val valueColor = fieldColor(key, raw, p)
+            val styled = android.text.SpannableString(text).apply {
+                if (text.isNotEmpty()) setSpan(android.text.style.ForegroundColorSpan(valueColor), valueStart, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val beforeGap = p.getInt("prefix_gap_$key", 0).coerceIn(0, 40)
+            val afterGap = p.getInt("suffix_gap_$key", gap).coerceIn(0, 40)
             val tv = OutlineTextView(this).apply {
                 outlineEnabled = p.getBoolean("outline_enabled", true)
                 outlineWidthPx = dp(p.getInt("outline_width", 1).coerceIn(0, 6))
                 outlineColor = p.getInt("outline_color", Color.BLACK)
-                this.text = text
+                this.text = styled
                 textSize = p.getInt("size_$key", p.getInt("font_size", 13)).coerceIn(8, 30).toFloat()
-                setTextColor(fieldColor(key, raw, p))
+                setTextColor(Color.WHITE)
                 typeface = android.graphics.Typeface.MONOSPACE
-                setPadding(0, 0, dp(gap), dp(lineGap))
+                gravity = if (p.getString("text_align", "left") == "right") Gravity.RIGHT else Gravity.LEFT
+                setPadding(dp(beforeGap), 0, dp(afterGap), dp(lineGap))
                 setSingleLine(false)
             }
             val lp = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -240,16 +252,17 @@ class OverlayService : Service() {
     private fun fieldColor(key: String, raw: String, p: android.content.SharedPreferences): Int {
         if (key != "RSRP" && !p.getBoolean("dynamic_$key", false)) return p.getInt("color_$key", Color.WHITE)
         val v = raw.toDoubleOrNull() ?: return Color.LTGRAY
-        return when (key) {
-            // Fixed RSRP palette and thresholds; intentionally not user-configurable.
-            "RSRP" -> when {
-                v >= -80 -> Color.rgb(50, 220, 120)
-                v > -95 -> Color.rgb(70, 160, 255)
-                v > -105 -> Color.rgb(255, 210, 60)
-                else -> Color.rgb(255, 80, 80)
-            }
-            "SINR" -> when { v >= 20 -> Color.rgb(50,220,120); v >= 10 -> Color.rgb(70,160,255); v >= 0 -> Color.YELLOW; else -> Color.RED }
-            else -> Color.WHITE
+        if (key == "RSRP") return when {
+            v >= -80 -> Color.rgb(50, 220, 120)
+            v > -95 -> Color.rgb(70, 160, 255)
+            v > -105 -> Color.rgb(255, 210, 60)
+            else -> Color.rgb(255, 80, 80)
+        }
+        if (!p.getBoolean("dynamic_$key", false)) return p.getInt("color_$key", Color.WHITE)
+        return when {
+            v >= p.getFloat("threshold_high_$key", if (key == "SINR") 20f else 100f) -> p.getInt("dynamic_high_color_$key", Color.GREEN)
+            v >= p.getFloat("threshold_low_$key", if (key == "SINR") 10f else 50f) -> p.getInt("dynamic_mid_color_$key", Color.YELLOW)
+            else -> p.getInt("dynamic_low_color_$key", Color.RED)
         }
     }
 
