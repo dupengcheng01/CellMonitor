@@ -263,13 +263,18 @@ class OverlayService : Service() {
             else -> Color.rgb(255, 80, 80)
         }
         if (p.getString("color_mode_$key", if (p.getBoolean("dynamic_$key",false)) "range" else "fixed") != "range") return p.getInt("color_$key", Color.WHITE)
-        val low1=p.getFloat("range1_low_$key",-200f); val high1=p.getFloat("range1_high_$key",0f)
-        val low2=p.getFloat("range2_low_$key",0f); val high2=p.getFloat("range2_high_$key",1000f)
-        return when {
-            v > low1 && v < high1 -> p.getInt("range1_color_$key",Color.GREEN)
-            v > low2 && v < high2 -> p.getInt("range2_color_$key",Color.YELLOW)
-            else -> p.getInt("color_$key",Color.WHITE)
+        val defaults = if (key == "SINR") listOf(-20f to 10f, 10f to 40f) else listOf(-200f to 0f, 0f to 1000f)
+        val count = p.getInt("range_count_$key", 2).coerceIn(1, 12)
+        for (index in 0 until count) {
+            val fallback = defaults.getOrElse(index) { Float.MIN_VALUE to Float.MAX_VALUE }
+            val low = p.getFloat("range_${index}_low_$key", if (index == 0) p.getFloat("range1_low_$key", fallback.first) else if (index == 1) p.getFloat("range2_low_$key", fallback.first) else fallback.first)
+            val high = p.getFloat("range_${index}_high_$key", if (index == 0) p.getFloat("range1_high_$key", fallback.second) else if (index == 1) p.getFloat("range2_high_$key", fallback.second) else fallback.second)
+            if (v > low && v < high) {
+                val fallbackColor = if (index == 0) Color.GREEN else if (index == 1) Color.YELLOW else Color.WHITE
+                return p.getInt("range_${index}_color_$key", if (index == 0) p.getInt("range1_color_$key", fallbackColor) else if (index == 1) p.getInt("range2_color_$key", fallbackColor) else fallbackColor)
+            }
         }
+        return p.getInt("color_$key", Color.WHITE)
     }
 
     private fun formatRate(bytes: Double, unit: String): String {
