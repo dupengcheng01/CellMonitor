@@ -119,11 +119,9 @@ class MainActivity : Activity() {
 
 
     private val presetColors = listOf(
-        "白" to Color.WHITE, "黑" to Color.BLACK, "红" to Color.RED,
-        "绿" to Color.GREEN, "蓝" to Color.BLUE, "黄" to Color.YELLOW,
-        "青" to Color.CYAN, "橙" to Color.rgb(255,165,0),
-        "紫" to Color.rgb(156,39,176), "粉" to Color.rgb(233,30,99),
-        "灰" to Color.GRAY, "深灰" to Color.DKGRAY
+        Color.WHITE, Color.BLACK, Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW,
+        Color.CYAN, Color.MAGENTA, Color.rgb(255,165,0), Color.rgb(156,39,176),
+        Color.rgb(233,30,99), Color.GRAY, Color.DKGRAY
     )
 
     private fun colorSettingButton(label:String,key:String,default:Int): LinearLayout {
@@ -135,44 +133,151 @@ class MainActivity : Activity() {
 
     private fun colorButton(initial:Int,onPicked:(Int)->Unit): TextView {
         return TextView(this).apply {
-            text="选择颜色"; textSize=12f; gravity=android.view.Gravity.CENTER
-            setTextColor(if(initial==Color.BLACK || initial==Color.BLUE || initial==Color.RED || initial==Color.rgb(156,39,176)) Color.WHITE else Color.BLACK)
+            text=String.format("#%06X",0xFFFFFF and initial); textSize=12f; gravity=android.view.Gravity.CENTER
+            setTextColor(if(android.graphics.Color.luminance(initial)<0.45f) Color.WHITE else Color.BLACK)
             background=android.graphics.drawable.GradientDrawable().apply {
                 setColor(initial); cornerRadius=dp(6).toFloat(); setStroke(dp(1),0xFF9AA4AE.toInt())
             }
-            setPadding(dp(12),dp(8),dp(12),dp(8))
+            setPadding(dp(10),dp(8),dp(10),dp(8))
             setOnClickListener { showColorPalette(initial) { color ->
+                text=String.format("#%06X",0xFFFFFF and color)
                 background=android.graphics.drawable.GradientDrawable().apply {
                     setColor(color); cornerRadius=dp(6).toFloat(); setStroke(dp(1),0xFF9AA4AE.toInt())
                 }
-                setTextColor(if(color==Color.BLACK || color==Color.BLUE || color==Color.RED || color==Color.rgb(156,39,176)) Color.WHITE else Color.BLACK)
+                setTextColor(if(android.graphics.Color.luminance(color)<0.45f) Color.WHITE else Color.BLACK)
                 onPicked(color)
             } }
         }
     }
 
+    /**
+     * Full color picker: saturation/value spectrum, hue strip, hex input and common swatches.
+     * Used by every color setting instead of the former fixed 12-color popup.
+     */
     private fun showColorPalette(current:Int,onPicked:(Int)->Unit) {
-        val grid=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(12),dp(12),dp(8)) }
-        var row:LinearLayout?=null
-        presetColors.forEachIndexed { index,pair ->
-            if(index%4==0) { row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }; grid.addView(row) }
-            val chip=TextView(this).apply {
-                text=pair.first; textSize=12f; gravity=android.view.Gravity.CENTER
-                setTextColor(if(pair.second==Color.BLACK || pair.second==Color.BLUE || pair.second==Color.RED || pair.second==Color.rgb(156,39,176)) Color.WHITE else Color.BLACK)
-                background=android.graphics.drawable.GradientDrawable().apply {
-                    setColor(pair.second); cornerRadius=dp(6).toFloat()
-                    setStroke(dp(if(pair.second==current) 3 else 1),if(pair.second==current) 0xFF263238.toInt() else 0xFFB0B8C0.toInt())
-                }
-                layoutParams=LinearLayout.LayoutParams(0,dp(42),1f).apply { setMargins(dp(3),dp(3),dp(3),dp(3)) }
+        val hsv=FloatArray(3)
+        Color.colorToHSV(current,hsv)
+        val picker=ColorSpectrumView(this,hsv)
+        val preview=TextView(this).apply {
+            text=String.format("#%06X",0xFFFFFF and current)
+            gravity=android.view.Gravity.CENTER
+            textSize=14f
+            setPadding(dp(8),dp(10),dp(8),dp(10))
+            setBackgroundColor(current)
+            setTextColor(if(Color.luminance(current)<0.45f) Color.WHITE else Color.BLACK)
+        }
+        val hex=EditText(this).apply {
+            setSingleLine(true)
+            hint="#RRGGBB"
+            inputType=android.text.InputType.TYPE_CLASS_TEXT
+            setText(String.format("#%06X",0xFFFFFF and current))
+            setSelection(text.length)
+        }
+        fun updatePreview(color:Int,updateHex:Boolean) {
+            preview.text=String.format("#%06X",0xFFFFFF and color)
+            preview.setBackgroundColor(color)
+            preview.setTextColor(if(Color.luminance(color)<0.45f) Color.WHITE else Color.BLACK)
+            if(updateHex && hex.text.toString()!=preview.text) hex.setText(preview.text)
+        }
+        picker.onColorChanged={ color -> updatePreview(color,true) }
+        hex.addTextChangedListener(object:android.text.TextWatcher {
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) {
+                val raw=s?.toString()?.trim()?.removePrefix("#") ?: return
+                if(raw.length==6) try {
+                    val color=Color.parseColor("#"+raw)
+                    Color.colorToHSV(color,hsv)
+                    picker.setColor(color)
+                    updatePreview(color,false)
+                } catch (_:IllegalArgumentException) {}
             }
-            row?.addView(chip)
+            override fun afterTextChanged(s:android.text.Editable?) {}
+        })
+        val swatches=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=android.view.Gravity.CENTER_VERTICAL
         }
-        val dialog=android.app.AlertDialog.Builder(this).setTitle("选择颜色").setView(grid).setNegativeButton("取消",null).create()
-        presetColors.forEachIndexed { index,_ ->
-            val r=grid.getChildAt(index/4) as LinearLayout
-            r.getChildAt(index%4).setOnClickListener { onPicked(presetColors[index].second); dialog.dismiss() }
+        presetColors.forEach { color ->
+            val chip=View(this).apply {
+                background=android.graphics.drawable.GradientDrawable().apply {
+                    setColor(color); shape=android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius=dp(5).toFloat(); setStroke(dp(1),0xFF9AA4AE.toInt())
+                }
+                setOnClickListener {
+                    Color.colorToHSV(color,hsv); picker.setColor(color); updatePreview(color,true)
+                }
+            }
+            swatches.addView(chip,LinearLayout.LayoutParams(dp(27),dp(27)).apply {
+                setMargins(dp(3),dp(3),dp(3),dp(3))
+            })
         }
-        dialog.show()
+        val content=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(14),dp(12),dp(14),dp(4))
+            addView(picker,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(210)))
+            addView(preview,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(38)).apply { topMargin=dp(10) })
+            addView(hex,LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,dp(48)))
+            addView(TextView(this@MainActivity).apply {
+                text="常用颜色"; textSize=12f; setTextColor(Color.DKGRAY)
+            })
+            addView(swatches)
+        }
+        android.app.AlertDialog.Builder(this).setTitle("颜色调色板")
+            .setView(content).setNegativeButton("取消",null)
+            .setPositiveButton("确定") { _,_ ->
+                val result=try { Color.parseColor(hex.text.toString().trim().let { if(it.startsWith("#")) it else "#$it" }) }
+                    catch (_:Exception) { picker.selectedColor() }
+                onPicked(result)
+            }.show()
+    }
+
+    private class ColorSpectrumView(context:android.content.Context, initialHsv:FloatArray) : View(context) {
+        private val hsv=initialHsv.copyOf()
+        private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private var square=android.graphics.RectF()
+        private var hueRect=android.graphics.RectF()
+        var onColorChanged:((Int)->Unit)?=null
+        private val density=resources.displayMetrics.density
+        private fun dp(v:Float)=v*density
+        fun selectedColor()=Color.HSVToColor(hsv)
+        fun setColor(color:Int) {
+            Color.colorToHSV(color,hsv); invalidate(); onColorChanged?.invoke(selectedColor())
+        }
+        override fun onDraw(canvas:android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val gap=dp(12f); val barW=dp(24f)
+            square.set(0f,0f,width-barW-gap,height.toFloat())
+            hueRect.set(width-barW,0f,width.toFloat(),height.toFloat())
+            paint.shader=android.graphics.LinearGradient(square.left,square.top,square.right,square.top,
+                Color.WHITE,Color.HSVToColor(floatArrayOf(hsv[0],1f,1f)),android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(square,dp(5f),dp(5f),paint)
+            paint.shader=android.graphics.LinearGradient(0f,square.top,0f,square.bottom,
+                0x00000000,Color.BLACK,android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(square,dp(5f),dp(5f),paint)
+            val hueColors=intArrayOf(Color.RED,Color.MAGENTA,Color.BLUE,Color.CYAN,Color.GREEN,Color.YELLOW,Color.RED)
+            paint.shader=android.graphics.LinearGradient(0f,hueRect.top,0f,hueRect.bottom,hueColors,null,android.graphics.Shader.TileMode.CLAMP)
+            canvas.drawRoundRect(hueRect,dp(5f),dp(5f),paint)
+            paint.shader=null
+            val cx=square.left+hsv[1]*square.width()
+            val cy=square.top+(1f-hsv[2])*square.height()
+            paint.style=android.graphics.Paint.Style.STROKE; paint.strokeWidth=dp(2f); paint.color=Color.WHITE
+            canvas.drawCircle(cx,cy,dp(7f),paint)
+            paint.color=Color.BLACK; paint.strokeWidth=dp(1f); canvas.drawCircle(cx,cy,dp(8f),paint)
+            val hy=hueRect.top+(hsv[0]/360f)*hueRect.height()
+            paint.style=android.graphics.Paint.Style.STROKE; paint.strokeWidth=dp(3f); paint.color=Color.WHITE
+            canvas.drawRect(hueRect.left-dp(2f),hy-dp(2f),hueRect.right+dp(2f),hy+dp(2f),paint)
+            paint.style=android.graphics.Paint.Style.FILL
+        }
+        override fun onTouchEvent(event:android.view.MotionEvent):Boolean {
+            if(event.action!=android.view.MotionEvent.ACTION_DOWN && event.action!=android.view.MotionEvent.ACTION_MOVE) return true
+            if(event.x>=hueRect.left) {
+                hsv[0]=(((event.y-hueRect.top)/hueRect.height()).coerceIn(0f,1f))*360f
+            } else {
+                hsv[1]=((event.x-square.left)/square.width()).coerceIn(0f,1f)
+                hsv[2]=(1f-(event.y-square.top)/square.height()).coerceIn(0f,1f)
+            }
+            invalidate(); onColorChanged?.invoke(selectedColor()); return true
+        }
     }
 
     private fun showFieldStyle(key:String,label:String) {
