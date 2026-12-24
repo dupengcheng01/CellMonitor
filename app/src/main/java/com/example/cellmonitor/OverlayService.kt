@@ -220,7 +220,7 @@ class OverlayService : Service() {
                 "RATE" -> raw
                 else -> if (raw.isBlank()) "N/A" else raw
             }
-            val label = when (key) { "RAT" -> ""; "FREQ" -> "频点"; "RATE" -> ""; else -> key }
+            val label = when (key) { "RAT" -> ""; "FREQ" -> "FREQ"; "RATE" -> ""; else -> key }
             val text = if (label.isEmpty()) value else "$label：$value"
             val valueStart = if (label.isEmpty()) 0 else label.length + 1
             val valueColor = fieldColor(key, raw, p)
