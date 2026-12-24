@@ -8,15 +8,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
 import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
+import android.graphics.Color
 
 class MainActivity : Activity() {
     private val requestCode = 410
+    private val prefs by lazy { getSharedPreferences("display", MODE_PRIVATE) }
+    private val fields = listOf("RAT" to "LTE / NR", "RSRP" to "RSRP", "SINR" to "SINR", "PCI" to "PCI", "FREQ" to "频点", "RSRQ" to "RSRQ", "RATE" to "实时速率")
     private val requiredPermissions: Array<String>
         get() = buildList {
             add(Manifest.permission.READ_PHONE_STATE)
@@ -28,44 +27,113 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 36, 28, 28)
+            setPadding(dp(18), dp(18), dp(18), dp(24))
             setBackgroundColor(0xFFF5F6F8.toInt())
         }
-        val title = TextView(this).apply { text = "CellMonitor"; textSize = 26f; setTextColor(0xFF18212B.toInt()) }
-        val desc = TextView(this).apply {
-            text = "LTE 4G / NR 5G 实时信号悬浮监测\n\n读取 RSRP、SINR、PCI 和 EARFCN / NR-ARFCN。\n不会修改网络配置，也不会主动扫描或切换小区。\n\n提示：Android 系统和手机基带可能限制信号数据的更新频率或可见字段。"
-            textSize = 15f; setTextColor(0xFF46515C.toInt()); setPadding(0, 18, 0, 22)
+        root.addView(TextView(this).apply { text="CellMonitor"; textSize=26f; setTextColor(0xFF18212B.toInt()) })
+        root.addView(TextView(this).apply {
+            text="LTE / NR 信号悬浮监测 · 设置即时保存\n不会修改网络配置，也不会接管 WalkTour 或 Cellular Pro。"
+            textSize=14f; setTextColor(0xFF46515C.toInt()); setPadding(0,dp(8),0,dp(12))
+        })
+        root.addView(Button(this).apply { text="开启信号悬浮窗"; setOnClickListener { begin() } })
+        root.addView(Button(this).apply { text="关闭悬浮窗"; setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)); Toast.makeText(this@MainActivity,"悬浮窗已关闭",Toast.LENGTH_SHORT).show() } })
+        root.addView(section("悬浮窗外观"))
+        addSeek(root,"背景透明度","bg_alpha",0,255,0) { "$it / 255" }
+        addSeek(root,"字段间隔","gap",0,24,4) { "$it dp" }
+        addSeek(root,"行间距","line_gap",0,20,2) { "$it dp" }
+        addSeek(root,"全局字号","font_size",8,30,13) { "$it sp" }
+        addSeek(root,"悬浮窗最大宽度","max_width",120,900,340) { "$it dp" }
+        root.addView(section("显示字段"))
+        fields.forEach { (key,label) ->
+            val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
+            row.addView(CheckBox(this).apply {
+                text=label
+                isChecked=prefs.getBoolean("show_$key",key!="RSRQ" && key!="RATE")
+                setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("show_$key",checked).apply() }
+            },LinearLayout.LayoutParams(0,dp(48),1f))
+            row.addView(CheckBox(this).apply {
+                text="独立换行"; isChecked=prefs.getBoolean("break_$key",false)
+                setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("break_$key",checked).apply() }
+            })
+            root.addView(row)
+            addSeek(root,"$label 字号","size_$key",8,30,prefs.getInt("size_$key",13)) { "$it sp" }
+            if(key=="RSRP") root.addView(CheckBox(this).apply {
+                text="RSRP 动态颜色"; isChecked=prefs.getBoolean("dynamic_RSRP",true)
+                setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("dynamic_RSRP",checked).apply() }
+            })
         }
-        val start = Button(this).apply { text = "开启信号悬浮窗"; setOnClickListener { begin() } }
-        val stop = Button(this).apply { text = "关闭悬浮窗"; setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)); Toast.makeText(this@MainActivity, "悬浮窗已关闭", Toast.LENGTH_SHORT).show() } }
-        root.addView(title); root.addView(desc); root.addView(start); root.addView(stop)
-        setContentView(root)
+        root.addView(section("RSRP 动态颜色阈值"))
+        addSeek(root,"绿色起点（≥）","rsrp_green",-70,-110,-80) { "$it dBm" }
+        addSeek(root,"蓝色起点（>）","rsrp_blue",-85,-120,-95) { "$it dBm" }
+        addSeek(root,"黄色起点（>）","rsrp_yellow",-95,-130,-105) { "$it dBm" }
+        root.addView(TextView(this).apply {
+            text="默认：≥ -80 绿色；(-95,-80) 蓝色；(-105,-95] 黄色；≤ -105 红色。"
+            textSize=12f; setTextColor(0xFF59636E.toInt()); setPadding(0,dp(4),0,dp(10))
+        })
+        root.addView(section("实时速率"))
+        root.addView(TextView(this).apply {
+            text="根据设备总 RX/TX 字节差计算，自动显示流量较大的方向（↑ 上行 / ↓ 下行）。Android TrafficStats 可能包含 Wi-Fi 流量，并非严格蜂窝专用统计。"
+            textSize=12f; setTextColor(0xFF59636E.toInt()); setPadding(0,dp(4),0,dp(8))
+        })
+        val unitOptions=listOf("auto","bps","B/s","KBps","MBps")
+        root.addView(TextView(this).apply { text="速率单位"; textSize=14f; setTextColor(Color.DKGRAY) })
+        root.addView(Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,unitOptions)
+            setSelection(unitOptions.indexOf(prefs.getString("rate_unit","auto")).coerceAtLeast(0))
+            onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent:AdapterView<*>?) {}
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prefs.edit().putString("rate_unit",unitOptions[position]).apply() }
+            }
+        })
+        root.addView(CheckBox(this).apply {
+            text="显示状态提示"; isChecked=prefs.getBoolean("show_status",false)
+            setOnCheckedChangeListener { _,checked -> prefs.edit().putBoolean("show_status",checked).apply() }
+        })
+        setContentView(ScrollView(this).apply { addView(root) })
     }
+
+    private fun section(s:String)=TextView(this).apply {
+        text=s; textSize=17f; setTextColor(0xFF18212B.toInt())
+        setPadding(0,dp(16),0,dp(5)); setTypeface(null,android.graphics.Typeface.BOLD)
+    }
+
+    private fun addSeek(parent:LinearLayout,label:String,key:String,min:Int,max:Int,default:Int,format:(Int)->String) {
+        val box=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(0,dp(3),0,dp(3)) }
+        val title=TextView(this).apply { setTextColor(0xFF34404C.toInt()); textSize=13f }
+        val seek=SeekBar(this).apply {
+            this.max=max-min
+            progress=(prefs.getInt(key,default).coerceIn(min,max)-min)
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s:SeekBar?,v:Int,from:Boolean) {
+                    val value=v+min; title.text="$label：${format(value)}"
+                    if(from) prefs.edit().putInt(key,value).apply()
+                }
+                override fun onStartTrackingTouch(s:SeekBar?) {}
+                override fun onStopTrackingTouch(s:SeekBar?) {}
+            })
+        }
+        title.text="$label：${format(seek.progress+min)}"
+        box.addView(title); box.addView(seek); parent.addView(box)
+    }
+
+    private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
 
     private fun begin() {
-        val missing = requiredPermissions.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) { requestPermissions(missing.toTypedArray(), requestCode); return }
-        if (!Settings.canDrawOverlays(this)) {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            Toast.makeText(this, "请允许 CellMonitor 显示在其他应用上层，然后返回再点开启", Toast.LENGTH_LONG).show()
-            return
+        val missing=requiredPermissions.filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
+        if(missing.isNotEmpty()) { requestPermissions(missing.toTypedArray(),requestCode); return }
+        if(!Settings.canDrawOverlays(this)) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName")))
+            Toast.makeText(this,"请允许显示在其他应用上层，然后返回开启",Toast.LENGTH_LONG).show(); return
         }
-        startOverlay()
+        val intent=Intent(this,OverlayService::class.java)
+        if(Build.VERSION.SDK_INT>=26) startForegroundService(intent) else startService(intent)
     }
 
-    private fun startOverlay() {
-        val intent = Intent(this, OverlayService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        Toast.makeText(this, "信号悬浮监测已启动", Toast.LENGTH_SHORT).show()
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == this.requestCode) {
-            if (requiredPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) begin()
-            else Toast.makeText(this, "缺少电话状态或精确位置权限，无法读取完整小区信息", Toast.LENGTH_LONG).show()
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==this.requestCode) {
+            if(requiredPermissions.all { checkSelfPermission(it)==PackageManager.PERMISSION_GRANTED }) begin()
+            else Toast.makeText(this,"缺少电话状态或精确位置权限",Toast.LENGTH_LONG).show()
         }
     }
-
-    override fun onResume() { super.onResume() }
 }
