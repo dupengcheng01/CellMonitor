@@ -141,7 +141,7 @@ class OverlayService : Service() {
                     val id = serving.cellIdentity; val sig = serving.cellSignalStrength
                     currentRat = "LTE"
                     currentValues = linkedMapOf(
-                        "RSRP" to valid(sig.rsrp), "SINR" to tenths(sig.rssnr),
+                        "RSRP" to rsrp(sig.rsrp), "SINR" to tenths(sig.rssnr),
                         "PCI" to valid(id.pci), "FREQ" to valid(id.earfcn),
                         "RSRQ" to valid(sig.rsrq)
                     )
@@ -152,7 +152,7 @@ class OverlayService : Service() {
                     if (id == null || sig == null) { render("NR 数据不完整"); return }
                     currentRat = "NR"
                     currentValues = linkedMapOf(
-                        "RSRP" to valid(sig.ssRsrp), "SINR" to valid(sig.ssSinr),
+                        "RSRP" to rsrp(sig.ssRsrp), "SINR" to valid(sig.ssSinr),
                         "PCI" to valid(id.pci), "FREQ" to valid(id.nrarfcn),
                         "RSRQ" to valid(sig.ssRsrq)
                     )
@@ -166,6 +166,8 @@ class OverlayService : Service() {
     }
 
     private fun valid(v: Int) = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else v.toString()
+    // Some vendor telephony stacks report RSRP as a positive magnitude; normalize it to dBm.
+    private fun rsrp(v: Int): String = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else (-kotlin.math.abs(v)).toString()
     private fun tenths(v: Int) = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else String.format(Locale.US, "%.1f", v / 10.0)
     private fun prefs() = getSharedPreferences("display", MODE_PRIVATE)
 
@@ -236,13 +238,13 @@ class OverlayService : Service() {
     }
 
     private fun fieldColor(key: String, raw: String, p: android.content.SharedPreferences): Int {
-        if (!p.getBoolean("dynamic_$key", key == "RSRP")) return p.getInt("color_$key", Color.WHITE)
         val v = raw.toDoubleOrNull() ?: return Color.LTGRAY
         return when (key) {
+            // Fixed RSRP palette and thresholds; intentionally not user-configurable.
             "RSRP" -> when {
-                v >= p.getInt("rsrp_green", -80) -> Color.rgb(50, 220, 120)
-                v > p.getInt("rsrp_blue", -95) -> Color.rgb(70, 160, 255)
-                v > p.getInt("rsrp_yellow", -105) -> Color.rgb(255, 210, 60)
+                v >= -80 -> Color.rgb(50, 220, 120)
+                v > -95 -> Color.rgb(70, 160, 255)
+                v > -105 -> Color.rgb(255, 210, 60)
                 else -> Color.rgb(255, 80, 80)
             }
             "SINR" -> when { v >= 20 -> Color.rgb(50,220,120); v >= 10 -> Color.rgb(70,160,255); v >= 0 -> Color.YELLOW; else -> Color.RED }
