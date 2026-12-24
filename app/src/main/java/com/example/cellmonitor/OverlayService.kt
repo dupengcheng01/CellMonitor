@@ -235,7 +235,8 @@ class OverlayService : Service() {
                 textSize = p.getInt("size_$key", p.getInt("font_size", 13)).coerceIn(8, 30).toFloat()
                 setTextColor(Color.WHITE)
                 typeface = android.graphics.Typeface.MONOSPACE
-                gravity = if (p.getString("text_align", "left") == "right") Gravity.RIGHT else Gravity.LEFT
+                // FlowLayout aligns the whole field; keep text and outline internally left-aligned.
+                gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
                 setPadding(dp(beforeGap), 0, dp(afterGap), dp(lineGap))
                 setSingleLine(false)
             }
