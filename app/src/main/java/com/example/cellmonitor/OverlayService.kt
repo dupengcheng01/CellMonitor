@@ -258,11 +258,13 @@ class OverlayService : Service() {
             v > -105 -> Color.rgb(255, 210, 60)
             else -> Color.rgb(255, 80, 80)
         }
-        if (!p.getBoolean("dynamic_$key", false)) return p.getInt("color_$key", Color.WHITE)
+        if (p.getString("color_mode_$key", if (p.getBoolean("dynamic_$key",false)) "range" else "fixed") != "range") return p.getInt("color_$key", Color.WHITE)
+        val low1=p.getFloat("range1_low_$key",-200f); val high1=p.getFloat("range1_high_$key",0f)
+        val low2=p.getFloat("range2_low_$key",0f); val high2=p.getFloat("range2_high_$key",1000f)
         return when {
-            v >= p.getFloat("threshold_high_$key", if (key == "SINR") 20f else 100f) -> p.getInt("dynamic_high_color_$key", Color.GREEN)
-            v >= p.getFloat("threshold_low_$key", if (key == "SINR") 10f else 50f) -> p.getInt("dynamic_mid_color_$key", Color.YELLOW)
-            else -> p.getInt("dynamic_low_color_$key", Color.RED)
+            v > low1 && v < high1 -> p.getInt("range1_color_$key",Color.GREEN)
+            v > low2 && v < high2 -> p.getInt("range2_color_$key",Color.YELLOW)
+            else -> p.getInt("color_$key",Color.WHITE)
         }
     }
 
