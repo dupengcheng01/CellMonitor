@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.net.TrafficStats
@@ -212,7 +214,10 @@ class OverlayService : Service() {
             }
             val label = when (key) { "RAT" -> ""; "FREQ" -> "频点"; "RATE" -> ""; else -> key }
             val text = if (label.isEmpty()) value else "$label：$value"
-            val tv = TextView(this).apply {
+            val tv = OutlineTextView(this).apply {
+                outlineEnabled = p.getBoolean("outline_enabled", true)
+                outlineWidthPx = dp(p.getInt("outline_width", 1).coerceIn(0, 6))
+                outlineColor = p.getInt("outline_color", Color.BLACK)
                 this.text = text
                 textSize = p.getInt("size_$key", p.getInt("font_size", 13)).coerceIn(8, 30).toFloat()
                 setTextColor(fieldColor(key, raw, p))
@@ -316,5 +321,36 @@ class OverlayService : Service() {
         override fun generateLayoutParams(attrs: android.util.AttributeSet?) = MarginLayoutParams(context, attrs)
         override fun generateLayoutParams(p: LayoutParams?) = MarginLayoutParams(p)
         override fun checkLayoutParams(p: LayoutParams?) = p is MarginLayoutParams
+    }
+}
+
+
+private class OutlineTextView(context: android.content.Context) : TextView(context) {
+    var outlineEnabled: Boolean = true
+    var outlineWidthPx: Int = 1
+    var outlineColor: Int = Color.BLACK
+
+    override fun onDraw(canvas: Canvas) {
+        val textLayout = layout
+        val textPaint = paint
+        if (outlineEnabled && outlineWidthPx > 0 && textLayout != null && text.isNotEmpty()) {
+            val oldStyle = textPaint.style
+            val oldColor = textPaint.color
+            val oldWidth = textPaint.strokeWidth
+            val oldJoin = textPaint.strokeJoin
+            val oldCap = textPaint.strokeCap
+            textPaint.style = Paint.Style.STROKE
+            textPaint.color = outlineColor
+            textPaint.strokeWidth = outlineWidthPx.toFloat() * 2f
+            textPaint.strokeJoin = Paint.Join.ROUND
+            textPaint.strokeCap = Paint.Cap.ROUND
+            textLayout.draw(canvas)
+            textPaint.style = oldStyle
+            textPaint.color = oldColor
+            textPaint.strokeWidth = oldWidth
+            textPaint.strokeJoin = oldJoin
+            textPaint.strokeCap = oldCap
+        }
+        super.onDraw(canvas)
     }
 }
