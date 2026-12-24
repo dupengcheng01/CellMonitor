@@ -340,41 +340,131 @@ class MainActivity : Activity() {
     }
 
     private fun showRangeStyle(key:String,label:String) {
-        fun number(name:String,default:Float)=android.widget.EditText(this).apply {
-            hint=name
-            inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(default.toString())
+        val defaults = if (key == "SINR") listOf(-20f to 0f, 0f to 20f, 20f to 40f)
+            else listOf(-200f to -100f, -100f to -80f, -80f to 0f)
+        val countKey = "range_count_" + key
+        val legacyDefaults = if (key == "SINR") listOf(-20f to 10f, 10f to 40f)
+            else listOf(-200f to 0f, 0f to 1000f)
+        val initialCount = prefs.getInt(countKey, 3).coerceIn(1, 12)
+        data class RangeRow(val low: EditText, val high: EditText, var color: Int, val colorView: TextView)
+        val rows = mutableListOf<RangeRow>()
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            addView(list)
+            isFillViewport = true
         }
-        val defaults=if(key=="SINR") listOf(-20f to 10f,10f to 40f) else listOf(-200f to 0f,0f to 1000f)
-        val low1=number("范围1下限",prefs.getFloat("range1_low_"+key,defaults[0].first))
-        val high1=number("范围1上限",prefs.getFloat("range1_high_"+key,defaults[0].second))
-        val low2=number("范围2下限",prefs.getFloat("range2_low_"+key,defaults[1].first))
-        val high2=number("范围2上限",prefs.getFloat("range2_high_"+key,defaults[1].second))
-        var selected1=prefs.getInt("range1_color_"+key,Color.GREEN)
-        var selected2=prefs.getInt("range2_color_"+key,Color.YELLOW)
-        val color1=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
-        val color2=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
-        color1.addView(colorButton(selected1) { selected1=it })
-        color2.addView(colorButton(selected2) { selected2=it })
-        val box=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(8),dp(18),dp(8))
-            addView(TextView(this@MainActivity).apply { text="范围1：下限 < "+label+" < 上限"; textSize=14f })
-            addView(low1); addView(high1); addView(TextView(this@MainActivity).apply { text="范围1颜色" }); addView(color1)
-            addView(TextView(this@MainActivity).apply { text="范围2：下限 < "+label+" < 上限"; textSize=14f })
-            addView(low2); addView(high2); addView(TextView(this@MainActivity).apply { text="范围2颜色" }); addView(color2)
-            addView(TextView(this@MainActivity).apply { text="两个范围不能交叉或重叠；不在范围内的数值使用固定颜色。"; textSize=12f })
+        fun number(default: Float) = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+            setText(if (default % 1f == 0f) default.toInt().toString() else default.toString())
+            textSize = 14f
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(2), 0, dp(2), 0)
         }
-        android.app.AlertDialog.Builder(this).setTitle(label+" 动态颜色范围").setView(ScrollView(this).apply { addView(box) })
-            .setNegativeButton("取消",null).setPositiveButton("保存") { _,_ ->
-                val a=low1.text.toString().toFloatOrNull(); val b=high1.text.toString().toFloatOrNull()
-                val c=low2.text.toString().toFloatOrNull(); val d=high2.text.toString().toFloatOrNull()
-                if(a==null||b==null||c==null||d==null||a>=b||c>=d||b>c) {
-                    Toast.makeText(this,"范围设置无效：每组下限必须小于上限，且范围1上限不能大于范围2下限",Toast.LENGTH_LONG).show()
+        fun addRangeRow(index: Int) {
+            val legacy = when (index) {
+                0 -> legacyDefaults[0]
+                1 -> legacyDefaults[1]
+                else -> defaults.getOrElse(index) { defaults.last() }
+            }
+            val lowDefault = prefs.getFloat("range_${index}_low_$key",
+                if (index == 0) prefs.getFloat("range1_low_$key", legacy.first) else if (index == 1) prefs.getFloat("range2_low_$key", legacy.first) else legacy.first)
+            val highDefault = prefs.getFloat("range_${index}_high_$key",
+                if (index == 0) prefs.getFloat("range1_high_$key", legacy.second) else if (index == 1) prefs.getFloat("range2_high_$key", legacy.second) else legacy.second)
+            val defaultColor = when (index) {
+                0 -> prefs.getInt("range1_color_$key", Color.GREEN)
+                1 -> prefs.getInt("range2_color_$key", Color.YELLOW)
+                else -> Color.rgb(70, 160, 255)
+            }
+            val low = number(lowDefault)
+            val high = number(highDefault)
+            val color = TextView(this).apply {
+                text = String.format("#%06X", 0xFFFFFF and defaultColor)
+                textSize = 11f
+                gravity = android.view.Gravity.CENTER
+                setPadding(dp(5), dp(7), dp(5), dp(7))
+                setTextColor(if (Color.luminance(defaultColor) < 0.45f) Color.WHITE else Color.BLACK)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(defaultColor); cornerRadius = dp(5).toFloat(); setStroke(dp(1), 0xFF9AA4AE.toInt())
+                }
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            low.layoutParams = LinearLayout.LayoutParams(dp(66), dp(42))
+            high.layoutParams = LinearLayout.LayoutParams(dp(66), dp(42))
+            row.addView(low)
+            row.addView(TextView(this).apply {
+                text = " <  $label < "
+                textSize = 12f
+                gravity = android.view.Gravity.CENTER
+                setTextColor(0xFF34404C.toInt())
+            }, LinearLayout.LayoutParams(0, dp(42), 1f))
+            row.addView(high)
+            row.addView(color, LinearLayout.LayoutParams(dp(82), dp(38)).apply { marginStart = dp(6) })
+            color.setOnClickListener {
+                showColorPalette(rows.getOrNull(index)?.color ?: defaultColor) { picked ->
+                    val target = rows.getOrNull(index) ?: return@showColorPalette
+                    target.color = picked
+                    target.colorView.text = String.format("#%06X", 0xFFFFFF and picked)
+                    target.colorView.setTextColor(if (Color.luminance(picked) < 0.45f) Color.WHITE else Color.BLACK)
+                    target.colorView.background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(picked); cornerRadius = dp(5).toFloat(); setStroke(dp(1), 0xFF9AA4AE.toInt())
+                    }
+                }
+            }
+            rows.add(RangeRow(low, high, defaultColor, color))
+            list.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        repeat(initialCount) { addRangeRow(it) }
+        val add = TextView(this).apply {
+            text = "+ 添加范围"
+            textSize = 20f
+            gravity = android.view.Gravity.CENTER
+            setTextColor(0xFF1976D2.toInt())
+            setPadding(0, dp(10), 0, dp(10))
+            setOnClickListener {
+                if (rows.size >= 12) {
+                    Toast.makeText(this@MainActivity, "最多添加 12 条范围", Toast.LENGTH_SHORT).show()
+                } else {
+                    addRangeRow(rows.size)
+                }
+            }
+        }
+        list.addView(add, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
+        list.addView(TextView(this).apply {
+            text = "每行：下限 < 字段值 < 上限；颜色按钮可自定义。范围不能交叉或重叠，范围外使用固定颜色。"
+            textSize = 12f
+            setTextColor(0xFF59636E.toInt())
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        android.app.AlertDialog.Builder(this).setTitle(label + " 动态颜色范围")
+            .setView(scroll)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val parsed = rows.map { row -> row.low.text.toString().toFloatOrNull() to row.high.text.toString().toFloatOrNull() }
+                val invalid = parsed.any { it.first == null || it.second == null || it.first!! >= it.second!! } ||
+                    parsed.zipWithNext().any { (a, b) -> a.second!! > b.first!! }
+                if (invalid) {
+                    Toast.makeText(this, "范围无效：每行下限必须小于上限，且各行按从小到大排列、不能重叠", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                prefs.edit().putFloat("range1_low_"+key,a).putFloat("range1_high_"+key,b)
-                    .putFloat("range2_low_"+key,c).putFloat("range2_high_"+key,d)
-                    .putInt("range1_color_"+key,selected1).putInt("range2_color_"+key,selected2).apply()
+                val editor = prefs.edit().putInt(countKey, rows.size)
+                rows.forEachIndexed { index, row ->
+                    editor.putFloat("range_${index}_low_$key", parsed[index].first!!)
+                        .putFloat("range_${index}_high_$key", parsed[index].second!!)
+                        .putInt("range_${index}_color_$key", row.color)
+                }
+                // Keep legacy keys in sync for compatibility with older app versions.
+                if (rows.isNotEmpty()) editor.putFloat("range1_low_$key", parsed[0].first!!)
+                    .putFloat("range1_high_$key", parsed[0].second!!)
+                    .putInt("range1_color_$key", rows[0].color)
+                if (rows.size > 1) editor.putFloat("range2_low_$key", parsed[1].first!!)
+                    .putFloat("range2_high_$key", parsed[1].second!!)
+                    .putInt("range2_color_$key", rows[1].color)
+                editor.apply()
             }.show()
     }
 
