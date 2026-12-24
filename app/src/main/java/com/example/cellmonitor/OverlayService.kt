@@ -228,7 +228,7 @@ class OverlayService : Service() {
                 if (text.isNotEmpty()) setSpan(ValueColorSpan(valueColor, p.getInt("outline_color", Color.BLACK)), valueStart, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val beforeGap = p.getInt("prefix_gap_$key", 0).coerceIn(0, 40)
-            val afterGap = p.getInt("suffix_gap_$key", gap).coerceIn(0, 40)
+            val afterGap = p.getInt("suffix_gap_$key", 0).coerceIn(0, 40)
             val tv = OutlineTextView(this).apply {
                 outlineEnabled = p.getBoolean("outline_enabled", true)
                 outlineWidthPx = dp(p.getInt("outline_width", 1).coerceIn(0, 6))
@@ -239,7 +239,8 @@ class OverlayService : Service() {
                 typeface = android.graphics.Typeface.MONOSPACE
                 // FlowLayout aligns the whole field; keep text and outline internally left-aligned.
                 gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
-                setPadding(dp(beforeGap), 0, dp(afterGap), dp(lineGap))
+                // Keep the global field gap active and add the field-specific trailing gap.
+                setPadding(dp(beforeGap), 0, dp(gap + afterGap), dp(lineGap))
                 setSingleLine(false)
             }
             val lp = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)

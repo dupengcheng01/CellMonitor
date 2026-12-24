@@ -90,7 +90,6 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(dp(32),dp(32)).apply { marginStart=dp(3) })
                 fieldRows.addView(row)
                 fieldRows.addView(CheckBox(this).apply { text="独立换行"; isChecked=prefs.getBoolean("break_" + key,false); setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("break_" + key,v).apply() } })
-                addSeek(fieldRows,label + " 字号","size_" + key,8,30,prefs.getInt("size_" + key,13)) { it.toString() + " sp" }
             }
         }
         renderFieldRows()
@@ -293,8 +292,8 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply { text="固定颜色"; textSize=13f; setTextColor(Color.DKGRAY) },LinearLayout.LayoutParams(0,dp(44),1f))
             addView(colorButton(prefs.getInt("color_"+key,Color.WHITE)) { prefs.edit().putInt("color_"+key,it).apply() })
         }
-        val before=android.widget.EditText(this).apply { hint="前间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("prefix_gap_"+key,0).toString()) }
-        val after=android.widget.EditText(this).apply { hint="后间隔 dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("suffix_gap_"+key,4).toString()) }
+        val before=android.widget.EditText(this).apply { hint="dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("prefix_gap_"+key,0).toString()) }
+        val after=android.widget.EditText(this).apply { hint="dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("suffix_gap_"+key,0).toString()) }
         val sizeLabel=TextView(this).apply { text="字段文本字号：${prefs.getInt("size_"+key,prefs.getInt("font_size",13))} sp"; textSize=13f }
         val sizeSeek=SeekBar(this).apply {
             max=22
@@ -308,12 +307,20 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(seek:SeekBar?) {}
             })
         }
+        val intervalRow=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply { text="前间隔："; textSize=13f },LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,dp(44)))
+            addView(before,LinearLayout.LayoutParams(0,dp(44),1f))
+            addView(TextView(this@MainActivity).apply { text="后间隔："; textSize=13f; setPadding(dp(8),0,0,0) },LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,dp(44)))
+            addView(after,LinearLayout.LayoutParams(0,dp(44),1f))
+        }
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(8),dp(18),dp(8))
             addView(TextView(this@MainActivity).apply { text="数值颜色模式"; textSize=14f })
             addView(choice); addView(fixedColor)
-            addView(TextView(this@MainActivity).apply { text="字段专属间隔"; textSize=13f })
-            addView(before); addView(after); addView(sizeLabel); addView(sizeSeek)
+            addView(TextView(this@MainActivity).apply { text="字段专属间隔（与全局间隔叠加）"; textSize=13f })
+            addView(intervalRow); addView(sizeLabel); addView(sizeSeek)
             addView(TextView(this@MainActivity).apply { text="字号作用于该字段整段文本；字段名称始终白色，描边统一使用外观中的描边颜色。"; textSize=12f })
         }
         android.app.AlertDialog.Builder(this).setTitle(label+" 样式").setView(ScrollView(this).apply { addView(body) })
@@ -323,7 +330,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("color_mode_"+key,if(selected) "range" else "fixed")
                     .putBoolean("dynamic_"+key,selected)
                     .putInt("prefix_gap_"+key,(before.text.toString().toIntOrNull()?:0).coerceIn(0,40))
-                    .putInt("suffix_gap_"+key,(after.text.toString().toIntOrNull()?:4).coerceIn(0,40))
+                    .putInt("suffix_gap_"+key,(after.text.toString().toIntOrNull()?:0).coerceIn(0,40))
                     .putInt("size_"+key,sizeSeek.progress+8).apply()
                 if(selected) showRangeStyle(key,label) else Toast.makeText(this,"请先选择“按范围动态颜色”",Toast.LENGTH_SHORT).show()
             }
@@ -332,7 +339,7 @@ class MainActivity : Activity() {
                 prefs.edit().putString("color_mode_"+key,if(selected) "range" else "fixed")
                     .putBoolean("dynamic_"+key,selected)
                     .putInt("prefix_gap_"+key,(before.text.toString().toIntOrNull()?:0).coerceIn(0,40))
-                    .putInt("suffix_gap_"+key,(after.text.toString().toIntOrNull()?:4).coerceIn(0,40))
+                    .putInt("suffix_gap_"+key,(after.text.toString().toIntOrNull()?:0).coerceIn(0,40))
                     .putInt("size_"+key,sizeSeek.progress+8).apply()
             }.show()
     }
@@ -484,7 +491,11 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s:SeekBar?,v:Int,from:Boolean) {
                     val value=v+min; title.text="$label：${format(value)}"
-                    if(from) prefs.edit().putInt(key,value).apply()
+                    if(from) {
+                        val editor=prefs.edit().putInt(key,value)
+                        if(key=="font_size") listOf("RAT","RSRP","SINR","PCI","FREQ","RSRQ","RATE").forEach { editor.remove("size_"+it) }
+                        editor.apply()
+                    }
                 }
                 override fun onStartTrackingTouch(s:SeekBar?) {}
                 override fun onStopTrackingTouch(s:SeekBar?) {}
