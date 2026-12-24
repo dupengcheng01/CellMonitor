@@ -15,7 +15,7 @@ import android.graphics.Color
 class MainActivity : Activity() {
     private val requestCode = 410
     private val prefs by lazy { getSharedPreferences("display", MODE_PRIVATE) }
-    private val fields = listOf("RAT" to "LTE / NR", "RSRP" to "RSRP", "SINR" to "SINR", "PCI" to "PCI", "FREQ" to "频点", "RSRQ" to "RSRQ", "RATE" to "实时速率")
+    private val fields = listOf("RAT" to "LTE / NR", "RSRP" to "RSRP", "SINR" to "SINR", "FREQ" to "频点", "PCI" to "PCI", "RSRQ" to "RSRQ", "RATE" to "实时速率")
     private val requiredPermissions: Array<String>
         get() = buildList {
             add(Manifest.permission.READ_PHONE_STATE)
@@ -25,6 +25,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!prefs.getBoolean("spacing_preset_v2_applied", false)) {
+            prefs.edit().putInt("gap", 12).putInt("suffix_gap_RSRP", 15)
+                .putInt("suffix_gap_SINR", 15).putBoolean("spacing_preset_v2_applied", true).apply()
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(24))
@@ -39,10 +43,10 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply { text="关闭悬浮窗"; setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)); Toast.makeText(this@MainActivity,"悬浮窗已关闭",Toast.LENGTH_SHORT).show() } })
         root.addView(section("悬浮窗外观"))
         addSeek(root,"背景透明度","bg_alpha",0,255,0) { "$it / 255" }
-        addSeek(root,"字段间隔","gap",0,24,4) { "$it dp" }
+        addSeek(root,"字段间隔","gap",0,24,12) { "$it dp" }
         addSeek(root,"行间距","line_gap",0,20,2) { "$it dp" }
         addSeek(root,"全局字号","font_size",8,30,13) { "$it sp" }
-        addSeek(root,"悬浮窗最大宽度","max_width",120,screenWidthDp(),minOf(340,screenWidthDp())) { "$it dp" }
+        addSeek(root,"悬浮窗最大宽度","max_width",120,1000,340) { "$it dp" }
         root.addView(TextView(this).apply { text="悬浮窗文本整体对齐"; textSize=14f; setTextColor(Color.DKGRAY) })
         val alignChoices=listOf("左对齐","右对齐")
         root.addView(Spinner(this).apply {
@@ -65,6 +69,7 @@ class MainActivity : Activity() {
         val order = fields.map { it.first }.toMutableList()
         val savedOrder = prefs.getString("field_order", null)?.split(",").orEmpty()
         if (savedOrder.isNotEmpty()) { order.clear(); order.addAll(savedOrder.filter { k -> fields.any { it.first == k } }); fields.map { it.first }.filterNot { order.contains(it) }.forEach { order.add(it) } }
+        if (order.contains("FREQ") && order.contains("PCI") && order.indexOf("FREQ") > order.indexOf("PCI")) { order.remove("FREQ"); order.add(order.indexOf("PCI"), "FREQ") }
         val fieldRows = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         root.addView(fieldRows)
         fun renderFieldRows() {

@@ -186,7 +186,7 @@ class OverlayService : Service() {
     private fun render(reason: String) {
         if (!attached) return
         val p = prefs()
-        val gap = p.getInt("gap", 4).coerceIn(0, 24)
+        val gap = p.getInt("gap", 12).coerceIn(0, 24)
         val lineGap = p.getInt("line_gap", 2).coerceIn(0, 20)
         val alpha = p.getInt("bg_alpha", 0).coerceIn(0, 255)
         (panel.background as? GradientDrawable)?.setColor(Color.argb(alpha, 20, 27, 36))
@@ -195,8 +195,8 @@ class OverlayService : Service() {
             "RAT" to currentRat,
             "RSRP" to currentValues["RSRP"].orEmpty(),
             "SINR" to currentValues["SINR"].orEmpty(),
-            "PCI" to currentValues["PCI"].orEmpty(),
             "FREQ" to currentValues["FREQ"].orEmpty(),
+            "PCI" to currentValues["PCI"].orEmpty(),
             "RSRQ" to currentValues["RSRQ"].orEmpty()
         )
         val rate = if (rxRate < 0 || txRate < 0) "N/A" else {
@@ -207,7 +207,9 @@ class OverlayService : Service() {
         val defaultOrder = all.map { it.first }
         val savedOrder = p.getString("field_order", null)?.split(",").orEmpty()
         val ordered = (savedOrder.filter { defaultOrder.contains(it) } + defaultOrder.filterNot { savedOrder.contains(it) })
-            .mapNotNull { key -> all.firstOrNull { it.first == key } }
+            .distinct().toMutableList().apply {
+                if (contains("FREQ") && contains("PCI") && indexOf("FREQ") > indexOf("PCI")) { remove("FREQ"); add(indexOf("PCI"), "FREQ") }
+            }.mapNotNull { key -> all.firstOrNull { it.first == key } }
         for ((key, raw) in ordered) {
             if (!p.getBoolean("show_$key", key != "RSRQ" && key != "RATE")) continue
             val value = when (key) {
@@ -228,7 +230,8 @@ class OverlayService : Service() {
                 if (text.isNotEmpty()) setSpan(ValueColorSpan(valueColor, p.getInt("outline_color", Color.BLACK)), valueStart, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val beforeGap = p.getInt("prefix_gap_$key", 0).coerceIn(0, 40)
-            val afterGap = p.getInt("suffix_gap_$key", 0).coerceIn(0, 40)
+            val defaultAfterGap = if (key == "RSRP" || key == "SINR") 15 else 0
+            val afterGap = p.getInt("suffix_gap_$key", defaultAfterGap).coerceIn(0, 40)
             val tv = OutlineTextView(this).apply {
                 outlineEnabled = p.getBoolean("outline_enabled", true)
                 outlineWidthPx = dp(p.getInt("outline_width", 1).coerceIn(0, 6))
@@ -247,8 +250,8 @@ class OverlayService : Service() {
             if (p.getBoolean("break_$key", false)) lp.topMargin = dp(lineGap + 2)
             fields.addView(tv, lp)
         }
-        val screenWidthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt().coerceAtLeast(120)
-        fields.maxWidthPx = (dp(p.getInt("max_width", 340).coerceIn(120, screenWidthDp)) - dp(10)).coerceAtLeast(dp(110))
+        val availableWidthPx = (resources.displayMetrics.widthPixels - dp(10)).coerceAtLeast(dp(110))
+        fields.maxWidthPx = dp(p.getInt("max_width", 340).coerceIn(120, 1000)).coerceAtMost(availableWidthPx).coerceAtLeast(dp(110))
         status.text = reason
         status.visibility = if (p.getBoolean("show_status", false)) View.VISIBLE else View.GONE
         panel.requestLayout()
