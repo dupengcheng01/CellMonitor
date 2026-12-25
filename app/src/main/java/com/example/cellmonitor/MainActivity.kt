@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         val order = fields.map { it.first }.toMutableList()
         val savedOrder = prefs.getString("field_order", null)?.split(",").orEmpty()
         if (savedOrder.isNotEmpty()) { order.clear(); order.addAll(savedOrder.filter { k -> fields.any { it.first == k } }); fields.map { it.first }.filterNot { order.contains(it) }.forEach { order.add(it) } }
-        if (order.contains("FREQ") && order.contains("PCI") && order.indexOf("FREQ") > order.indexOf("PCI")) { order.remove("FREQ"); order.add(order.indexOf("PCI"), "FREQ") }
+
         val fieldRows = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         root.addView(fieldRows)
         fun renderFieldRows() {
@@ -78,6 +78,12 @@ class MainActivity : Activity() {
                 val label = fields.first { it.first == key }.second
                 val row = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
                 row.addView(CheckBox(this).apply { text=label; isChecked=prefs.getBoolean("show_" + key,key!="RSRQ" && key!="RATE"); setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("show_" + key,v).apply() } }, LinearLayout.LayoutParams(0,dp(48),1f))
+                row.addView(CheckBox(this).apply {
+                    text="独立换行"
+                    textSize=12f
+                    isChecked=prefs.getBoolean("break_" + key,false)
+                    setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("break_" + key,v).apply() }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginStart=dp(10) })
                 row.addView(TextView(this).apply {
                     text="样式"; textSize=12f; gravity=android.view.Gravity.CENTER
                     setTextColor(0xFF263238.toInt()); background=android.graphics.drawable.GradientDrawable().apply { setColor(0xFFE5E9EF.toInt()); cornerRadius=dp(4).toFloat() }
@@ -94,7 +100,6 @@ class MainActivity : Activity() {
                     isEnabled=index<order.lastIndex; alpha=if(isEnabled) 1f else 0.35f; setOnClickListener { if(index<order.lastIndex) { java.util.Collections.swap(order,index,index+1); prefs.edit().putString("field_order",order.joinToString(",")).apply(); renderFieldRows() } }
                 }, LinearLayout.LayoutParams(dp(32),dp(32)).apply { marginStart=dp(3) })
                 fieldRows.addView(row)
-                fieldRows.addView(CheckBox(this).apply { text="独立换行"; isChecked=prefs.getBoolean("break_" + key,false); setOnCheckedChangeListener { _,v -> prefs.edit().putBoolean("break_" + key,v).apply() } })
             }
         }
         renderFieldRows()

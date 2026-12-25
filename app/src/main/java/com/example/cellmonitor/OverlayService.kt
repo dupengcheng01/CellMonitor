@@ -212,9 +212,7 @@ class OverlayService : Service() {
         val defaultOrder = all.map { it.first }
         val savedOrder = p.getString("field_order", null)?.split(",").orEmpty()
         val ordered = (savedOrder.filter { defaultOrder.contains(it) } + defaultOrder.filterNot { savedOrder.contains(it) })
-            .distinct().toMutableList().apply {
-                if (contains("FREQ") && contains("PCI") && indexOf("FREQ") > indexOf("PCI")) { remove("FREQ"); add(indexOf("PCI"), "FREQ") }
-            }.mapNotNull { key -> all.firstOrNull { it.first == key } }
+            .distinct().mapNotNull { key -> all.firstOrNull { it.first == key } }
         for ((key, raw) in ordered) {
             if (!p.getBoolean("show_$key", key != "RSRQ" && key != "RATE")) continue
             val value = when (key) {
