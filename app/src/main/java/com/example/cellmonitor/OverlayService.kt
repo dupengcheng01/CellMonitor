@@ -36,6 +36,7 @@ class OverlayService : Service() {
     private lateinit var panel: LinearLayout
     private lateinit var fields: FlowLayout
     private lateinit var status: TextView
+    private lateinit var windowParams: WindowManager.LayoutParams
     private lateinit var tm: TelephonyManager
     private val handler = Handler(Looper.getMainLooper())
     private var attached = false
@@ -98,16 +99,20 @@ class OverlayService : Service() {
             text = "初始化"; textSize = 9f; setTextColor(Color.LTGRAY)
             setPadding(0, dp(1), 0, 0)
         }
-        panel.addView(fields)
-        panel.addView(status)
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+        panel.addView(fields, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        panel.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val screenWidth = resources.displayMetrics.widthPixels
+        val maxWindowWidth = minOf(dp(prefs().getInt("max_width", 340).coerceIn(120, 1000)),
+            (screenWidth - dp(20)).coerceAtLeast(dp(110)))
+        windowParams = WindowManager.LayoutParams(
+            maxWindowWidth, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.END; x = dp(10); y = dp(110) }
-        panel.setOnTouchListener(DragTouchListener(params))
-        try { wm.addView(panel, params); attached = true } catch (_: Exception) { stopSelf() }
+        fields.maxWidthPx = (maxWindowWidth - dp(10)).coerceAtLeast(dp(100))
+        panel.setOnTouchListener(DragTouchListener(windowParams))
+        try { wm.addView(panel, windowParams); attached = true } catch (_: Exception) { stopSelf() }
     }
 
     private fun requestCells() {
@@ -250,8 +255,17 @@ class OverlayService : Service() {
             if (p.getBoolean("break_$key", false)) lp.topMargin = dp(lineGap + 2)
             fields.addView(tv, lp)
         }
-        val availableWidthPx = (resources.displayMetrics.widthPixels - dp(10)).coerceAtLeast(dp(110))
-        fields.maxWidthPx = dp(p.getInt("max_width", 340).coerceIn(120, 1000)).coerceAtMost(availableWidthPx).coerceAtLeast(dp(110))
+        // Constrain the actual overlay window, not only the inner FlowLayout.
+        // The panel has 5dp padding on both sides, so reserve 10dp for it.
+        val screenWidthPx = resources.displayMetrics.widthPixels
+        val configuredWidthPx = dp(p.getInt("max_width", 340).coerceIn(120, 1000))
+        val actualWindowWidthPx = minOf(configuredWidthPx,
+            (screenWidthPx - dp(20)).coerceAtLeast(dp(110)))
+        fields.maxWidthPx = (actualWindowWidthPx - dp(10)).coerceAtLeast(dp(100))
+        if (windowParams.width != actualWindowWidthPx) {
+            windowParams.width = actualWindowWidthPx
+            if (attached) try { wm.updateViewLayout(panel, windowParams) } catch (_: Exception) {}
+        }
         status.text = reason
         status.visibility = if (p.getBoolean("show_status", false)) View.VISIBLE else View.GONE
         panel.requestLayout()
