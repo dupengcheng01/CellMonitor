@@ -354,29 +354,31 @@ class MainActivity : Activity() {
     }
 
     private fun showTextColorRules(key:String,label:String) {
-        data class RuleRow(val value:EditText,val match:Spinner,var color:Int,val colorView:TextView)
+        data class RuleRow(val value:EditText,val match:Spinner,var color:Int,var colorView:TextView)
         val rows=mutableListOf<RuleRow>()
+        val rulesContainer=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        list.addView(rulesContainer)
         val scroll=ScrollView(this).apply { addView(list); isFillViewport=true }
-        fun addRule(index:Int) {
+        var rebuild: (() -> Unit)? = null
+
+        fun addRule(valueText:String="",matchType:String="contains",initialColor:Int=Color.YELLOW) {
             val value=EditText(this).apply {
-                hint="匹配文本"; setSingleLine(true); textSize=14f
-                setText(prefs.getString("text_rule_${index}_value_$key","") ?: "")
+                hint="匹配文本"; setSingleLine(true); textSize=14f; setText(valueText)
             }
             val match=Spinner(this).apply {
                 adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
-                setSelection(if(prefs.getString("text_rule_${index}_match_$key","contains")=="equals") 1 else 0)
+                setSelection(if(matchType=="equals") 1 else 0)
             }
-            val color=prefs.getInt("text_rule_${index}_color_$key",Color.YELLOW)
-            val colorView=colorButton(color) { picked ->
-                val row=rows.getOrNull(index) ?: return@colorButton
-                row.color=picked
-            }
+            val holder=RuleRow(value,match,initialColor,TextView(this))
+            val colorView=colorButton(initialColor) { picked -> holder.color=picked }
+            holder.colorView=colorView
             val remove=TextView(this).apply {
                 text="×"; textSize=22f; gravity=android.view.Gravity.CENTER
-                setTextColor(0xFFB3261E.toInt()); setOnClickListener {
-                    val row=rows.getOrNull(index) ?: return@setOnClickListener
-                    rows.remove(row); list.removeViewAt(index); refreshRules()
+                setTextColor(0xFFB3261E.toInt())
+                setOnClickListener {
+                    val position=rows.indexOf(holder)
+                    if(position>=0) { rows.removeAt(position); rebuild?.invoke() }
                 }
             }
             val row=LinearLayout(this).apply {
@@ -386,114 +388,30 @@ class MainActivity : Activity() {
                 addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
                 addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
             }
-            rows.add(RuleRow(value,match,color,colorView))
-            list.addView(row)
+            rows.add(holder)
+            rulesContainer.addView(row)
         }
-        fun refreshRules() {
+        rebuild = {
             val saved=rows.map { Triple(it.value.text.toString(),if(it.match.selectedItemPosition==1) "equals" else "contains",it.color) }
-            rows.clear(); list.removeAllViews()
-            saved.forEachIndexed { index,item ->
-                addRule(index)
-                rows[index].value.setText(item.first)
-                rows[index].match.setSelection(if(item.second=="equals") 1 else 0)
-                rows[index].color=item.third
-            }
-            // Rebuild color controls after reindexing so each rule edits its own color.
-            list.removeAllViews(); rows.clear()
-            saved.forEachIndexed { index,item ->
-                val value=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f; setText(item.first) }
-                val match=Spinner(this).apply {
-                    adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
-                    setSelection(if(item.second=="equals") 1 else 0)
-                }
-                val holder=RuleRow(value,match,item.third,TextView(this))
-                val colorView=colorButton(item.third) { picked -> holder.color=picked }
-                val remove=TextView(this).apply {
-                    text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
-                    setOnClickListener { val current=rows.toList(); val pos=current.indexOf(holder); if(pos>=0) { rows.removeAt(pos); refreshRules() } }
-                }
-                val row=LinearLayout(this).apply {
-                    orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
-                    addView(value,LinearLayout.LayoutParams(0,dp(46),1f)); addView(match,LinearLayout.LayoutParams(dp(72),dp(46)))
-                    addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
-                    addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
-                }
-                rows.add(holder.copy(colorView=colorView)); list.addView(row)
-            }
+            rows.clear()
+            rulesContainer.removeAllViews()
+            saved.forEach { addRule(it.first,it.second,it.third) }
         }
         val initialCount=prefs.getInt("text_rule_count_$key",0).coerceIn(0,12)
         repeat(initialCount) { index ->
-            val value=prefs.getString("text_rule_${index}_value_$key","") ?: ""
-            val match=prefs.getString("text_rule_${index}_match_$key","contains") ?: "contains"
-            val color=prefs.getInt("text_rule_${index}_color_$key",Color.YELLOW)
-            val edit=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f; setText(value) }
-            val spinner=Spinner(this).apply {
-                adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
-                setSelection(if(match=="equals") 1 else 0)
-            }
-            val holder=RuleRow(edit,spinner,color,TextView(this))
-            val colorView=colorButton(color) { picked -> holder.color=picked }
-            val remove=TextView(this).apply {
-                text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
-                setOnClickListener { val pos=rows.indexOf(holder); if(pos>=0) { rows.removeAt(pos); rebuild() } }
-            }
-            val row=LinearLayout(this).apply {
-                orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
-                addView(edit,LinearLayout.LayoutParams(0,dp(46),1f)); addView(spinner,LinearLayout.LayoutParams(dp(72),dp(46)))
-                addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
-                addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
-            }
-            rows.add(holder.copy(colorView=colorView)); list.addView(row)
-        }
-        fun addNewRule() {
-            if(rows.size>=12) { Toast.makeText(this,"最多添加 12 条规则",Toast.LENGTH_SHORT).show(); return }
-            val index=rows.size
-            val value=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f }
-            val match=Spinner(this).apply {
-                adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
-            }
-            val holder=RuleRow(value,match,Color.YELLOW,TextView(this))
-            val colorView=colorButton(Color.YELLOW) { picked -> holder.color=picked }
-            val remove=TextView(this).apply {
-                text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
-                setOnClickListener { val pos=rows.indexOf(holder); if(pos>=0) { rows.removeAt(pos); rebuild() } }
-            }
-            val row=LinearLayout(this).apply {
-                orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
-                addView(value,LinearLayout.LayoutParams(0,dp(46),1f)); addView(match,LinearLayout.LayoutParams(dp(72),dp(46)))
-                addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
-                addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
-            }
-            rows.add(holder.copy(colorView=colorView)); list.addView(row)
-        }
-        fun rebuild() {
-            val saved=rows.map { Triple(it.value.text.toString(),it.match.selectedItemPosition,it.color) }
-            rows.clear(); list.removeAllViews()
-            saved.forEach { item ->
-                val value=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f; setText(item.first) }
-                val match=Spinner(this).apply {
-                    adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
-                    setSelection(item.second.coerceIn(0,1))
-                }
-                val holder=RuleRow(value,match,item.third,TextView(this))
-                val colorView=colorButton(item.third) { picked -> holder.color=picked }
-                val remove=TextView(this).apply {
-                    text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
-                    setOnClickListener { val pos=rows.indexOf(holder); if(pos>=0) { rows.removeAt(pos); rebuild() } }
-                }
-                val row=LinearLayout(this).apply {
-                    orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
-                    addView(value,LinearLayout.LayoutParams(0,dp(46),1f)); addView(match,LinearLayout.LayoutParams(dp(72),dp(46)))
-                    addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
-                    addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
-                }
-                rows.add(holder.copy(colorView=colorView)); list.addView(row)
-            }
+            addRule(
+                prefs.getString("text_rule_${index}_value_$key","") ?: "",
+                prefs.getString("text_rule_${index}_match_$key","contains") ?: "contains",
+                prefs.getInt("text_rule_${index}_color_$key",Color.YELLOW)
+            )
         }
         val add=TextView(this).apply {
             text="+ 添加规则"; textSize=18f; gravity=android.view.Gravity.CENTER
             setTextColor(0xFF1976D2.toInt()); setPadding(0,dp(10),0,dp(10))
-            setOnClickListener { addNewRule() }
+            setOnClickListener {
+                if(rows.size>=12) Toast.makeText(this@MainActivity,"最多添加 12 条规则",Toast.LENGTH_SHORT).show()
+                else addRule()
+            }
         }
         list.addView(add,LinearLayout.LayoutParams(-1,dp(48)))
         list.addView(TextView(this).apply {
