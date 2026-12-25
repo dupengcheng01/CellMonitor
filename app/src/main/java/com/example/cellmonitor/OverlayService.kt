@@ -146,7 +146,7 @@ class OverlayService : Service() {
                     val id = serving.cellIdentity; val sig = serving.cellSignalStrength
                     currentRat = "LTE"
                     currentValues = linkedMapOf(
-                        "RSRP" to rsrp(sig.rsrp), "SINR" to tenths(sig.rssnr),
+                        "RSRP" to rsrp(sig.rsrp), "SINR" to lteSinr(sig.rssnr, cells),
                         "PCI" to valid(id.pci), "FREQ" to valid(id.earfcn),
                         "RSRQ" to valid(sig.rsrq)
                     )
@@ -173,7 +173,52 @@ class OverlayService : Service() {
     private fun valid(v: Int) = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else v.toString()
     // Some vendor telephony stacks report RSRP as a positive magnitude; normalize it to dBm.
     private fun rsrp(v: Int): String = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else (-kotlin.math.abs(v)).toString()
-    private fun tenths(v: Int) = if (v == CellInfo.UNAVAILABLE || v == Int.MAX_VALUE) "N/A" else String.format(Locale.US, "%.1f", v / 10.0)
+
+    /**
+     * Android's public LTE RSSNR API is expressed in dB. Some vendor RIL paths still
+     * expose the legacy 0.1 dB representation, so accept either scale without
+     * accidentally turning a normal value such as 15 dB into 1.5 dB.
+     */
+    private fun normalizeSinr(value: Int, minDb: Int, maxDb: Int): Double? {
+        if (value == CellInfo.UNAVAILABLE || value == Int.MAX_VALUE || value == Int.MIN_VALUE) return null
+        return when {
+            value in minDb..maxDb -> value.toDouble()
+            value in (minDb * 10)..(maxDb * 10) -> value / 10.0
+            else -> null
+        }
+    }
+
+    private fun lteSinr(raw: Int, cells: List<CellInfo>): String {
+        normalizeSinr(raw, -20, 30)?.let {
+            return String.format(Locale.US, "%.1f", it)
+        }
+
+        // On some 5G NSA Huawei builds the LTE anchor reports no RSSNR while the
+        // registered NR leg has a valid SS-SINR. Use it only when the NR cell is
+        // actually registered, never from an arbitrary neighbour cell.
+        val registeredNrSinr = cells.asSequence()
+            .filterIsInstance<CellInfoNr>()
+            .filter { it.isRegistered }
+            .mapNotNull { normalizeSinr(it.cellSignalStrength.ssSinr, -23, 40) }
+            .firstOrNull()
+        if (registeredNrSinr != null) {
+            return String.format(Locale.US, "%.1f", registeredNrSinr)
+        }
+
+        // Compatibility fallback for vendor frameworks that populate the legacy
+        // SignalStrength object but leave CellInfoLte RSSNR unavailable.
+        val legacy = try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                val strength = tm.signalStrength
+                val getter = strength?.javaClass?.methods?.firstOrNull {
+                    it.name == "getLteRssnr" && it.parameterCount == 0
+                }
+                getter?.invoke(strength) as? Int
+            } else null
+        } catch (_: Exception) { null }
+        val legacyValue = legacy?.let { normalizeSinr(it, -20, 30) }
+        return if (legacyValue != null) String.format(Locale.US, "%.1f", legacyValue) else "N/A"
+    }
     private fun prefs() = getSharedPreferences("display", android.content.Context.MODE_PRIVATE)
 
     private fun updateRate() {
