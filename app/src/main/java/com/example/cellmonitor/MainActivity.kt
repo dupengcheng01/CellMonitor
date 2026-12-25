@@ -98,21 +98,15 @@ class MainActivity : Activity() {
             }
         }
         renderFieldRows()
-        root.addView(TextView(this).apply { text="RSRP 动态颜色固定：≥ -80 绿色；(-95,-80) 蓝色；(-105,-95] 黄色；≤ -105 红色。RSRP 颜色不可修改。"; textSize=12f; setTextColor(0xFF59636E.toInt()) })
+        root.addView(TextView(this).apply { text="RSRP 默认按信号强度动态着色；其他字段可在“样式”中配置范围或文本规则。"; textSize=12f; setTextColor(0xFF59636E.toInt()) })
         root.addView(section("实时速率"))
         root.addView(TextView(this).apply {
             text="根据设备总 RX/TX 字节差计算，自动显示流量较大的方向（↑ 上行 / ↓ 下行）。Android TrafficStats 可能包含 Wi-Fi 流量，并非严格蜂窝专用统计。"
             textSize=12f; setTextColor(0xFF59636E.toInt()); setPadding(0,dp(4),0,dp(8))
         })
-        val unitOptions=listOf("auto","bps","B/s","KBps","MBps")
-        root.addView(TextView(this).apply { text="速率单位"; textSize=14f; setTextColor(Color.DKGRAY) })
-        root.addView(Spinner(this).apply {
-            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,unitOptions)
-            setSelection(unitOptions.indexOf(prefs.getString("rate_unit","auto")).coerceAtLeast(0))
-            onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
-                override fun onNothingSelected(parent:AdapterView<*>?) {}
-                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long) { prefs.edit().putString("rate_unit",unitOptions[position]).apply() }
-            }
+        root.addView(TextView(this).apply {
+            text="速率统一按 Mbps 换算显示，仅显示数值，不显示单位。"
+            textSize=12f; setTextColor(0xFF59636E.toInt()); setPadding(0,dp(2),0,dp(8))
         })
         root.addView(CheckBox(this).apply {
             text="显示状态提示"; isChecked=prefs.getBoolean("show_status",false)
@@ -285,20 +279,22 @@ class MainActivity : Activity() {
     }
 
     private fun showFieldStyle(key:String,label:String) {
-        val mode=prefs.getString("color_mode_"+key,if(key=="RSRP" || prefs.getBoolean("dynamic_"+key,false)) "range" else "fixed") ?: "fixed"
+        val defaultMode = if(key=="RSRP" || prefs.getBoolean("dynamic_"+key,false)) "range" else "fixed"
+        val mode=prefs.getString("color_mode_"+key,defaultMode) ?: defaultMode
         val choice=android.widget.RadioGroup(this).apply {
             orientation=android.widget.RadioGroup.VERTICAL
             addView(RadioButton(this@MainActivity).apply { text="固定颜色"; id=1 })
             addView(RadioButton(this@MainActivity).apply { text="按范围动态颜色"; id=2 })
-            check(if(mode=="range") 2 else 1)
+            addView(RadioButton(this@MainActivity).apply { text="按包含文本匹配颜色"; id=3 })
+            check(when(mode) { "range" -> 2; "text" -> 3; else -> 1 })
         }
         val fixedColor=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
             addView(TextView(this@MainActivity).apply { text="固定颜色"; textSize=13f; setTextColor(Color.DKGRAY) },LinearLayout.LayoutParams(0,dp(44),1f))
             addView(colorButton(prefs.getInt("color_"+key,Color.WHITE)) { prefs.edit().putInt("color_"+key,it).apply() })
         }
-        val before=android.widget.EditText(this).apply { hint="dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("prefix_gap_"+key,0).toString()) }
-        val after=android.widget.EditText(this).apply { hint="dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("suffix_gap_"+key,0).toString()) }
+        val before=EditText(this).apply { hint="dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("prefix_gap_"+key,0).toString()) }
+        val after=EditText(this).apply { hint="dp"; inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(prefs.getInt("suffix_gap_"+key,0).toString()) }
         val sizeLabel=TextView(this).apply { text="字段文本字号：${prefs.getInt("size_"+key,prefs.getInt("font_size",13))} sp"; textSize=13f }
         val sizeSeek=SeekBar(this).apply {
             max=22
@@ -313,51 +309,222 @@ class MainActivity : Activity() {
             })
         }
         val intervalRow=LinearLayout(this).apply {
-            orientation=LinearLayout.HORIZONTAL
-            gravity=android.view.Gravity.CENTER_VERTICAL
-            addView(TextView(this@MainActivity).apply { text="前间隔："; textSize=13f },LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,dp(44)))
+            orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply { text="前间隔："; textSize=13f },LinearLayout.LayoutParams(-2,dp(44)))
             addView(before,LinearLayout.LayoutParams(0,dp(44),1f))
-            addView(TextView(this@MainActivity).apply { text="后间隔："; textSize=13f; setPadding(dp(8),0,0,0) },LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,dp(44)))
+            addView(TextView(this@MainActivity).apply { text="后间隔："; textSize=13f; setPadding(dp(8),0,0,0) },LinearLayout.LayoutParams(-2,dp(44)))
             addView(after,LinearLayout.LayoutParams(0,dp(44),1f))
+        }
+        fun saveStyle() {
+            val selected=when(choice.checkedRadioButtonId) { 2 -> "range"; 3 -> "text"; else -> "fixed" }
+            prefs.edit().putString("color_mode_"+key,selected)
+                .putBoolean("dynamic_"+key,selected=="range")
+                .putInt("prefix_gap_"+key,(before.text.toString().toIntOrNull()?:0).coerceIn(0,40))
+                .putInt("suffix_gap_"+key,(after.text.toString().toIntOrNull()?:0).coerceIn(0,40))
+                .putInt("size_"+key,sizeSeek.progress+8).apply()
+        }
+        val rangeButton=TextView(this).apply {
+            text="设置动态范围…"; textSize=14f; gravity=android.view.Gravity.CENTER_VERTICAL
+            setTextColor(0xFF1976D2.toInt()); setPadding(0,dp(8),0,dp(8))
+            setOnClickListener {
+                choice.check(2); saveStyle(); showRangeStyle(key,label)
+            }
+        }
+        val textRuleButton=TextView(this).apply {
+            text="设置文本颜色规则…"; textSize=14f; gravity=android.view.Gravity.CENTER_VERTICAL
+            setTextColor(0xFF1976D2.toInt()); setPadding(0,dp(8),0,dp(8))
+            setOnClickListener {
+                choice.check(3); saveStyle(); showTextColorRules(key,label)
+            }
         }
         val body=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(8),dp(18),dp(8))
             addView(TextView(this@MainActivity).apply { text="数值颜色模式"; textSize=14f })
             addView(choice); addView(fixedColor)
+            addView(rangeButton); addView(textRuleButton)
             addView(TextView(this@MainActivity).apply { text="字段专属间隔（与全局间隔叠加）"; textSize=13f })
             addView(intervalRow); addView(sizeLabel); addView(sizeSeek)
-            addView(TextView(this@MainActivity).apply { text="字号作用于该字段整段文本；字段名称始终白色，描边统一使用外观中的描边颜色。"; textSize=12f })
+            addView(TextView(this@MainActivity).apply { text="文本规则按列表从上到下匹配，首条命中规则生效；未命中时使用固定颜色。"; textSize=12f })
         }
-        android.app.AlertDialog.Builder(this).setTitle(label+" 样式").setView(ScrollView(this).apply { addView(body) })
+        android.app.AlertDialog.Builder(this).setTitle(label+" 样式")
+            .setView(ScrollView(this).apply { addView(body) })
             .setNegativeButton("取消",null)
-            .setNeutralButton("设置动态范围…") { _,_ ->
-                val selected=choice.checkedRadioButtonId==2
-                prefs.edit().putString("color_mode_"+key,if(selected) "range" else "fixed")
-                    .putBoolean("dynamic_"+key,selected)
-                    .putInt("prefix_gap_"+key,(before.text.toString().toIntOrNull()?:0).coerceIn(0,40))
-                    .putInt("suffix_gap_"+key,(after.text.toString().toIntOrNull()?:0).coerceIn(0,40))
-                    .putInt("size_"+key,sizeSeek.progress+8).apply()
-                if(selected) showRangeStyle(key,label) else Toast.makeText(this,"请先选择“按范围动态颜色”",Toast.LENGTH_SHORT).show()
+            .setPositiveButton("保存") { _,_ -> saveStyle() }
+            .show()
+    }
+
+    private fun showTextColorRules(key:String,label:String) {
+        data class RuleRow(val value:EditText,val match:Spinner,var color:Int,val colorView:TextView)
+        val rows=mutableListOf<RuleRow>()
+        val list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val scroll=ScrollView(this).apply { addView(list); isFillViewport=true }
+        fun addRule(index:Int) {
+            val value=EditText(this).apply {
+                hint="匹配文本"; setSingleLine(true); textSize=14f
+                setText(prefs.getString("text_rule_${index}_value_$key","") ?: "")
             }
+            val match=Spinner(this).apply {
+                adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
+                setSelection(if(prefs.getString("text_rule_${index}_match_$key","contains")=="equals") 1 else 0)
+            }
+            val color=prefs.getInt("text_rule_${index}_color_$key",Color.YELLOW)
+            val colorView=colorButton(color) { picked ->
+                val row=rows.getOrNull(index) ?: return@colorButton
+                row.color=picked
+            }
+            val remove=TextView(this).apply {
+                text="×"; textSize=22f; gravity=android.view.Gravity.CENTER
+                setTextColor(0xFFB3261E.toInt()); setOnClickListener {
+                    val row=rows.getOrNull(index) ?: return@setOnClickListener
+                    rows.remove(row); list.removeViewAt(index); refreshRules()
+                }
+            }
+            val row=LinearLayout(this).apply {
+                orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
+                addView(value,LinearLayout.LayoutParams(0,dp(46),1f))
+                addView(match,LinearLayout.LayoutParams(dp(72),dp(46)))
+                addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
+                addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
+            }
+            rows.add(RuleRow(value,match,color,colorView))
+            list.addView(row)
+        }
+        fun refreshRules() {
+            val saved=rows.map { Triple(it.value.text.toString(),if(it.match.selectedItemPosition==1) "equals" else "contains",it.color) }
+            rows.clear(); list.removeAllViews()
+            saved.forEachIndexed { index,item ->
+                addRule(index)
+                rows[index].value.setText(item.first)
+                rows[index].match.setSelection(if(item.second=="equals") 1 else 0)
+                rows[index].color=item.third
+            }
+            // Rebuild color controls after reindexing so each rule edits its own color.
+            list.removeAllViews(); rows.clear()
+            saved.forEachIndexed { index,item ->
+                val value=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f; setText(item.first) }
+                val match=Spinner(this).apply {
+                    adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
+                    setSelection(if(item.second=="equals") 1 else 0)
+                }
+                val holder=RuleRow(value,match,item.third,TextView(this))
+                val colorView=colorButton(item.third) { picked -> holder.color=picked }
+                val remove=TextView(this).apply {
+                    text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
+                    setOnClickListener { val current=rows.toList(); val pos=current.indexOf(holder); if(pos>=0) { rows.removeAt(pos); refreshRules() } }
+                }
+                val row=LinearLayout(this).apply {
+                    orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
+                    addView(value,LinearLayout.LayoutParams(0,dp(46),1f)); addView(match,LinearLayout.LayoutParams(dp(72),dp(46)))
+                    addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
+                    addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
+                }
+                rows.add(holder.copy(colorView=colorView)); list.addView(row)
+            }
+        }
+        val initialCount=prefs.getInt("text_rule_count_$key",0).coerceIn(0,12)
+        repeat(initialCount) { index ->
+            val value=prefs.getString("text_rule_${index}_value_$key","") ?: ""
+            val match=prefs.getString("text_rule_${index}_match_$key","contains") ?: "contains"
+            val color=prefs.getInt("text_rule_${index}_color_$key",Color.YELLOW)
+            val edit=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f; setText(value) }
+            val spinner=Spinner(this).apply {
+                adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
+                setSelection(if(match=="equals") 1 else 0)
+            }
+            val holder=RuleRow(edit,spinner,color,TextView(this))
+            val colorView=colorButton(color) { picked -> holder.color=picked }
+            val remove=TextView(this).apply {
+                text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
+                setOnClickListener { val pos=rows.indexOf(holder); if(pos>=0) { rows.removeAt(pos); rebuild() } }
+            }
+            val row=LinearLayout(this).apply {
+                orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
+                addView(edit,LinearLayout.LayoutParams(0,dp(46),1f)); addView(spinner,LinearLayout.LayoutParams(dp(72),dp(46)))
+                addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
+                addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
+            }
+            rows.add(holder.copy(colorView=colorView)); list.addView(row)
+        }
+        fun addNewRule() {
+            if(rows.size>=12) { Toast.makeText(this,"最多添加 12 条规则",Toast.LENGTH_SHORT).show(); return }
+            val index=rows.size
+            val value=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f }
+            val match=Spinner(this).apply {
+                adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
+            }
+            val holder=RuleRow(value,match,Color.YELLOW,TextView(this))
+            val colorView=colorButton(Color.YELLOW) { picked -> holder.color=picked }
+            val remove=TextView(this).apply {
+                text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
+                setOnClickListener { val pos=rows.indexOf(holder); if(pos>=0) { rows.removeAt(pos); rebuild() } }
+            }
+            val row=LinearLayout(this).apply {
+                orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
+                addView(value,LinearLayout.LayoutParams(0,dp(46),1f)); addView(match,LinearLayout.LayoutParams(dp(72),dp(46)))
+                addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
+                addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
+            }
+            rows.add(holder.copy(colorView=colorView)); list.addView(row)
+        }
+        fun rebuild() {
+            val saved=rows.map { Triple(it.value.text.toString(),it.match.selectedItemPosition,it.color) }
+            rows.clear(); list.removeAllViews()
+            saved.forEach { item ->
+                val value=EditText(this).apply { hint="匹配文本"; setSingleLine(true); textSize=14f; setText(item.first) }
+                val match=Spinner(this).apply {
+                    adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,listOf("包含","等于"))
+                    setSelection(item.second.coerceIn(0,1))
+                }
+                val holder=RuleRow(value,match,item.third,TextView(this))
+                val colorView=colorButton(item.third) { picked -> holder.color=picked }
+                val remove=TextView(this).apply {
+                    text="×"; textSize=22f; gravity=android.view.Gravity.CENTER; setTextColor(0xFFB3261E.toInt())
+                    setOnClickListener { val pos=rows.indexOf(holder); if(pos>=0) { rows.removeAt(pos); rebuild() } }
+                }
+                val row=LinearLayout(this).apply {
+                    orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL
+                    addView(value,LinearLayout.LayoutParams(0,dp(46),1f)); addView(match,LinearLayout.LayoutParams(dp(72),dp(46)))
+                    addView(colorView,LinearLayout.LayoutParams(dp(82),dp(38)).apply { marginStart=dp(4) })
+                    addView(remove,LinearLayout.LayoutParams(dp(34),dp(42)))
+                }
+                rows.add(holder.copy(colorView=colorView)); list.addView(row)
+            }
+        }
+        val add=TextView(this).apply {
+            text="+ 添加规则"; textSize=18f; gravity=android.view.Gravity.CENTER
+            setTextColor(0xFF1976D2.toInt()); setPadding(0,dp(10),0,dp(10))
+            setOnClickListener { addNewRule() }
+        }
+        list.addView(add,LinearLayout.LayoutParams(-1,dp(48)))
+        list.addView(TextView(this).apply {
+            text="“包含”按子串匹配，“等于”要求整段文本完全一致（忽略大小写）。从上到下匹配，首条命中规则生效；未命中使用固定颜色。"
+            textSize=12f; setTextColor(0xFF59636E.toInt()); setPadding(0,dp(4),0,dp(8))
+        })
+        android.app.AlertDialog.Builder(this).setTitle(label+" 文本颜色规则")
+            .setView(scroll).setNegativeButton("取消",null)
             .setPositiveButton("保存") { _,_ ->
-                val selected=choice.checkedRadioButtonId==2 && key!="RSRP"
-                prefs.edit().putString("color_mode_"+key,if(selected) "range" else "fixed")
-                    .putBoolean("dynamic_"+key,selected)
-                    .putInt("prefix_gap_"+key,(before.text.toString().toIntOrNull()?:0).coerceIn(0,40))
-                    .putInt("suffix_gap_"+key,(after.text.toString().toIntOrNull()?:0).coerceIn(0,40))
-                    .putInt("size_"+key,sizeSeek.progress+8).apply()
+                val valid=rows.filter { it.value.text.toString().isNotBlank() }
+                val editor=prefs.edit().putInt("text_rule_count_$key",valid.size)
+                valid.forEachIndexed { index,row ->
+                    editor.putString("text_rule_${index}_value_$key",row.value.text.toString())
+                        .putString("text_rule_${index}_match_$key",if(row.match.selectedItemPosition==1) "equals" else "contains")
+                        .putInt("text_rule_${index}_color_$key",row.color)
+                }
+                editor.apply()
             }.show()
     }
 
     private fun showRangeStyle(key:String,label:String) {
         val defaults = when (key) {
             "RSRP" -> listOf(-200f to -105f, -105f to -95f, -95f to -80f, -80f to 0f)
-            "SINR" -> listOf(-20f to 0f, 0f to 20f, 20f to 40f)
+            "SINR" -> listOf(-30f to 0f, 0f to 20f, 20f to 60f)
+            "RSRQ" -> listOf(-30f to -15f, -15f to -10f, -10f to 0f)
+            "PCI" -> listOf(0f to 336f, 336f to 672f, 672f to 1008f)
+            "FREQ" -> listOf(0f to 1000000f, 1000000f to 2000000f, 2000000f to 4000000f)
+            "RATE" -> listOf(0f to 10f, 10f to 100f, 100f to 10000f)
             else -> listOf(-200f to -100f, -100f to -80f, -80f to 0f)
         }
         val countKey = "range_count_" + key
-        val legacyDefaults = if (key == "SINR") listOf(-20f to 10f, 10f to 40f)
-            else listOf(-200f to -105f, -105f to -95f)
         val initialCount = prefs.getInt(countKey, if (key == "RSRP") 4 else 3).coerceIn(1, 12)
         data class RangeRow(val low: EditText, val high: EditText, var color: Int, val colorView: TextView)
         val rows = mutableListOf<RangeRow>()
@@ -375,15 +542,13 @@ class MainActivity : Activity() {
             setPadding(dp(2), 0, dp(2), 0)
         }
         fun addRangeRow(index: Int) {
-            val legacy = when (index) {
-                0 -> legacyDefaults[0]
-                1 -> legacyDefaults[1]
-                else -> defaults.getOrElse(index) { defaults.last() }
-            }
+            val fallback = defaults.getOrElse(index) { defaults.last() }
+            val legacyLowKey = if (index == 0) "range1_low_$key" else "range2_low_$key"
+            val legacyHighKey = if (index == 0) "range1_high_$key" else "range2_high_$key"
             val lowDefault = prefs.getFloat("range_${index}_low_$key",
-                if (index == 0) prefs.getFloat("range1_low_$key", legacy.first) else if (index == 1) prefs.getFloat("range2_low_$key", legacy.first) else legacy.first)
+                if (index <= 1 && prefs.contains(legacyLowKey)) prefs.getFloat(legacyLowKey, fallback.first) else fallback.first)
             val highDefault = prefs.getFloat("range_${index}_high_$key",
-                if (index == 0) prefs.getFloat("range1_high_$key", legacy.second) else if (index == 1) prefs.getFloat("range2_high_$key", legacy.second) else legacy.second)
+                if (index <= 1 && prefs.contains(legacyHighKey)) prefs.getFloat(legacyHighKey, fallback.second) else fallback.second)
             val defaultColor = when (index) {
                 0 -> if (key == "RSRP") Color.rgb(255, 80, 80) else prefs.getInt("range1_color_$key", Color.GREEN)
                 1 -> if (key == "RSRP") Color.rgb(255, 210, 60) else prefs.getInt("range2_color_$key", Color.YELLOW)

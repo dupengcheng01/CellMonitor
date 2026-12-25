@@ -201,7 +201,7 @@ class OverlayService : Service() {
         )
         val rate = if (rxRate < 0 || txRate < 0) "N/A" else {
             val up = txRate > rxRate
-            (if (up) "↑ " else "↓ ") + formatRate(if (up) txRate else rxRate, p.getString("rate_unit", "auto") ?: "auto")
+            (if (up) "↑ " else "↓ ") + formatRate(if (up) txRate else rxRate)
         }
         val all = entries + listOf("RATE" to rate)
         val defaultOrder = all.map { it.first }
@@ -258,35 +258,64 @@ class OverlayService : Service() {
     }
 
     private fun fieldColor(key: String, raw: String, p: android.content.SharedPreferences): Int {
+        val fixed = p.getInt("color_$key", Color.WHITE)
         val defaultMode = if (key == "RSRP" || p.getBoolean("dynamic_$key", false)) "range" else "fixed"
-        if (p.getString("color_mode_$key", defaultMode) != "range") return p.getInt("color_$key", Color.WHITE)
-        val v = raw.toDoubleOrNull() ?: return Color.LTGRAY
-        val defaults = when (key) {
-            "RSRP" -> listOf(-200f to -105f, -105f to -95f, -95f to -80f, -80f to 0f)
-            "SINR" -> listOf(-20f to 10f, 10f to 40f)
-            else -> listOf(-200f to 0f, 0f to 1000f)
-        }
-        val count = p.getInt("range_count_$key", if (key == "RSRP") 4 else 2).coerceIn(1, 12)
-        for (index in 0 until count) {
-            val fallback = defaults.getOrElse(index) { Float.MIN_VALUE to Float.MAX_VALUE }
-            val low = p.getFloat("range_${index}_low_$key", if (index == 0) p.getFloat("range1_low_$key", fallback.first) else if (index == 1) p.getFloat("range2_low_$key", fallback.first) else fallback.first)
-            val high = p.getFloat("range_${index}_high_$key", if (index == 0) p.getFloat("range1_high_$key", fallback.second) else if (index == 1) p.getFloat("range2_high_$key", fallback.second) else fallback.second)
-            if (v >= low && v < high) {
-                val fallbackColor = if (key == "RSRP") when (index) { 0 -> Color.rgb(255, 80, 80); 1 -> Color.rgb(255, 210, 60); 2 -> Color.rgb(70, 160, 255); else -> Color.rgb(50, 220, 120) } else if (index == 0) Color.GREEN else if (index == 1) Color.YELLOW else Color.WHITE
-                return p.getInt("range_${index}_color_$key", if (index == 0) p.getInt("range1_color_$key", fallbackColor) else if (index == 1) p.getInt("range2_color_$key", fallbackColor) else fallbackColor)
+        when (p.getString("color_mode_$key", defaultMode) ?: defaultMode) {
+            "text" -> {
+                val count = p.getInt("text_rule_count_$key", 0).coerceIn(0, 12)
+                for (index in 0 until count) {
+                    val token = p.getString("text_rule_${index}_value_$key", "").orEmpty()
+                    if (token.isBlank()) continue
+                    val match = p.getString("text_rule_${index}_match_$key", "contains")
+                    val matched = if (match == "equals") raw.equals(token, ignoreCase = true)
+                        else raw.contains(token, ignoreCase = true)
+                    if (matched) return p.getInt("text_rule_${index}_color_$key", fixed)
+                }
+                return fixed
             }
+            "range" -> {
+                val number = Regex("-?\\d+(?:\\.\\d+)?").find(raw)?.value?.toDoubleOrNull()
+                    ?: return Color.LTGRAY
+                val defaults = when (key) {
+                    "RSRP" -> listOf(-200f to -105f, -105f to -95f, -95f to -80f, -80f to 0f)
+                    "SINR" -> listOf(-30f to 0f, 0f to 20f, 20f to 60f)
+                    "RSRQ" -> listOf(-30f to -15f, -15f to -10f, -10f to 0f)
+                    "PCI" -> listOf(0f to 336f, 336f to 672f, 672f to 1008f)
+                    "FREQ" -> listOf(0f to 1000000f, 1000000f to 2000000f, 2000000f to 4000000f)
+                    "RATE" -> listOf(0f to 10f, 10f to 100f, 100f to 10000f)
+                    else -> listOf(-200f to -100f, -100f to -80f, -80f to 0f)
+                }
+                val count = p.getInt("range_count_$key", if (key == "RSRP") 4 else 3).coerceIn(1, 12)
+                for (index in 0 until count) {
+                    val fallback = defaults.getOrElse(index) { defaults.last() }
+                    val legacyLowKey = if (index == 0) "range1_low_$key" else "range2_low_$key"
+                    val legacyHighKey = if (index == 0) "range1_high_$key" else "range2_high_$key"
+                    val low = p.getFloat("range_${index}_low_$key",
+                        if (index <= 1 && p.contains(legacyLowKey)) p.getFloat(legacyLowKey, fallback.first) else fallback.first)
+                    val high = p.getFloat("range_${index}_high_$key",
+                        if (index <= 1 && p.contains(legacyHighKey)) p.getFloat(legacyHighKey, fallback.second) else fallback.second)
+                    if (number >= low && number < high) {
+                        val fallbackColor = if (key == "RSRP") when (index) {
+                            0 -> Color.rgb(255, 80, 80); 1 -> Color.rgb(255, 210, 60)
+                            2 -> Color.rgb(70, 160, 255); else -> Color.rgb(50, 220, 120)
+                        } else when (index) {
+                            0 -> Color.GREEN; 1 -> Color.YELLOW; 2 -> Color.rgb(70, 160, 255); else -> Color.WHITE
+                        }
+                        val legacyColorKey = if (index == 0) "range1_color_$key" else "range2_color_$key"
+                        return p.getInt("range_${index}_color_$key",
+                            if (index <= 1 && p.contains(legacyColorKey)) p.getInt(legacyColorKey, fallbackColor) else fallbackColor)
+                    }
+                }
+                return fixed
+            }
+            else -> return fixed
         }
-        return p.getInt("color_$key", Color.WHITE)
     }
 
-    private fun formatRate(bytes: Double, unit: String): String {
-        val base = if (unit == "KBps" || unit == "MBps") 1024.0 else 1000.0
-        var v = bytes
-        val units = if (unit == "KBps" || unit == "MBps") listOf("B/s","KB/s","MB/s","GB/s") else listOf("bps","Kbps","Mbps","Gbps")
-        if (unit != "B/s" && unit != "KBps" && unit != "MBps") v *= 8.0
-        var i = 0
-        while (v >= base && i < 3) { v /= base; i++ }
-        return String.format(Locale.US, "%.1f %s", v, units[i])
+    private fun formatRate(bytesPerSecond: Double): String {
+        // Convert bytes/s to decimal megabits/s; the overlay intentionally shows no unit suffix.
+        val mbps = (bytesPerSecond * 8.0) / 1_000_000.0
+        return String.format(Locale.US, "%.2f", mbps)
     }
 
     private fun createNotificationChannel() {
