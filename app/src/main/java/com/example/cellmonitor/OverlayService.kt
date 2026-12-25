@@ -22,6 +22,7 @@ import android.telephony.CellInfo
 import android.telephony.CellInfoLte
 import android.telephony.CellInfoNr
 import android.telephony.TelephonyManager
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -50,6 +51,7 @@ class OverlayService : Service() {
     private var currentRat = "N/A"
     private var currentValues = linkedMapOf<String, String>()
     private var currentRegistered = false
+    private var lastLteSinrDiagAt = 0L
 
     private val poll = object : Runnable {
         override fun run() {
@@ -226,7 +228,26 @@ class OverlayService : Service() {
             } else null
         } catch (_: Exception) { null }
         val legacyValue = legacy?.let { normalizeSinr(it, -20, 30) }
-        return if (legacyValue != null) String.format(Locale.US, "%.1f", legacyValue) else "N/A"
+        if (legacyValue != null) return String.format(Locale.US, "%.1f", legacyValue)
+
+        // Diagnostics only: preserve the existing LTE/NR selection and scaling.
+        // Throttle logs so a device with unavailable LTE RSSNR does not flood logcat.
+        val now = System.currentTimeMillis()
+        if (now - lastLteSinrDiagAt >= 15000L) {
+            lastLteSinrDiagAt = now
+            val nrRaw = cells.asSequence().filterIsInstance<CellInfoNr>()
+                .filter { it.isRegistered }
+                .mapNotNull { cell ->
+                    try {
+                        cell.cellSignalStrength.javaClass.methods.firstOrNull {
+                            it.name == "getSsSinr" && it.parameterCount == 0
+                        }?.invoke(cell.cellSignalStrength) as? Int
+                    } catch (_: Exception) { null }
+                }.firstOrNull()
+            val signal = try { tm.signalStrength } catch (_: Exception) { null }
+            Log.w("CellMonitor-SINR", "LTE SINR unavailable: cellRssnr=$raw, legacyLteRssnr=$legacy, registeredNrSsSinr=$nrRaw, signalStrengthClass=${signal?.javaClass?.name}, sdk=${Build.VERSION.SDK_INT}, registeredLte=${cells.filterIsInstance<CellInfoLte>().any { it.isRegistered }}")
+        }
+        return "N/A"
     }
     private fun prefs() = getSharedPreferences("display", android.content.Context.MODE_PRIVATE)
 
