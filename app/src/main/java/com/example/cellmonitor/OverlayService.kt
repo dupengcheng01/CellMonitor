@@ -230,6 +230,29 @@ class OverlayService : Service() {
         val legacyValue = legacy?.let { normalizeSinr(it, -20, 30) }
         if (legacyValue != null) return String.format(Locale.US, "%.1f", legacyValue)
 
+        // Android 10+ exposes typed per-RAT strengths through SignalStrength.
+        // Some vendor builds leave CellInfoLte RSSNR unavailable but populate
+        // the LTE CellSignalStrength inside this aggregate object.
+        val aggregateLteRssnr = try {
+            val strength = tm.signalStrength
+            val getter = strength?.javaClass?.methods?.firstOrNull {
+                it.name == "getCellSignalStrengths" && it.parameterCount == 0
+            }
+            val list = getter?.invoke(strength) as? Iterable<*>
+            list?.asSequence()
+                ?.filterNotNull()
+                ?.filter { it.javaClass.simpleName.contains("CellSignalStrengthLte") }
+                ?.mapNotNull { lte ->
+                    try {
+                        lte.javaClass.methods.firstOrNull {
+                            it.name == "getRssnr" && it.parameterCount == 0
+                        }?.invoke(lte) as? Int
+                    } catch (_: Exception) { null }
+                }?.firstOrNull()
+        } catch (_: Exception) { null }
+        val aggregateValue = aggregateLteRssnr?.let { normalizeSinr(it, -20, 30) }
+        if (aggregateValue != null) return String.format(Locale.US, "%.1f", aggregateValue)
+
         // Diagnostics only: preserve the existing LTE/NR selection and scaling.
         // Throttle logs so a device with unavailable LTE RSSNR does not flood logcat.
         val now = System.currentTimeMillis()
@@ -245,7 +268,8 @@ class OverlayService : Service() {
                     } catch (_: Exception) { null }
                 }.firstOrNull()
             val signal = try { tm.signalStrength } catch (_: Exception) { null }
-            Log.w("CellMonitor-SINR", "LTE SINR unavailable: cellRssnr=$raw, legacyLteRssnr=$legacy, registeredNrSsSinr=$nrRaw, signalStrengthClass=${signal?.javaClass?.name}, sdk=${Build.VERSION.SDK_INT}, registeredLte=${cells.filterIsInstance<CellInfoLte>().any { it.isRegistered }}")
+            val aggregateMethods = signal?.javaClass?.methods?.filter { it.name.contains("CellSignalStrength", true) || it.name.contains("LteRssnr", true) }?.joinToString { it.name + "/" + it.parameterCount }.orEmpty()
+            Log.w("CellMonitor-SINR", "LTE SINR unavailable: cellRssnr=$raw, legacyLteRssnr=$legacy, aggregateLteRssnr=$aggregateLteRssnr, registeredNrSsSinr=$nrRaw, signalStrengthClass=${signal?.javaClass?.name}, aggregateMethods=$aggregateMethods, sdk=${Build.VERSION.SDK_INT}, registeredLte=${cells.filterIsInstance<CellInfoLte>().any { it.isRegistered }}")
         }
         return "N/A"
     }
