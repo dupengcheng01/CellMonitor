@@ -199,7 +199,16 @@ class OverlayService : Service() {
         val registeredNrSinr = cells.asSequence()
             .filterIsInstance<CellInfoNr>()
             .filter { it.isRegistered }
-            .mapNotNull { normalizeSinr(it.cellSignalStrength.ssSinr, -23, 40) }
+            .mapNotNull { cell ->
+                // Keep this reflective: some compile SDK stubs omit getSsSinr even
+                // though the runtime framework on Android 10+ exposes it.
+                val value = try {
+                    cell.cellSignalStrength.javaClass.methods.firstOrNull {
+                        it.name == "getSsSinr" && it.parameterCount == 0
+                    }?.invoke(cell.cellSignalStrength) as? Int
+                } catch (_: Exception) { null }
+                value?.let { normalizeSinr(it, -23, 40) }
+            }
             .firstOrNull()
         if (registeredNrSinr != null) {
             return String.format(Locale.US, "%.1f", registeredNrSinr)
